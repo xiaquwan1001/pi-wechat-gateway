@@ -30,7 +30,10 @@ export type WeixinMsg = {
 export type GatewayState = { syncBuf: string; contextTokens: Record<string, string>; pending?: { slug: string; at: number } };
 
 export type GatewayDeps = {
-	getUpdates: (p: { baseUrl: string; token: string; get_updates_buf: string; timeoutMs: number; abortSignal?: AbortSignal }) => Promise<{ msgs?: WeixinMsg[]; get_updates_buf?: string }>;
+	getUpdates: (p: { baseUrl: string; token: string; get_updates_buf: string; timeoutMs: number; abortSignal?: AbortSignal }) => Promise<{ msgs?: WeixinMsg[]; get_updates_buf?: string; ret?: number; errmsg?: string }>;
+	/** 上线/下线握手：iLink 要求 bot 先 announce，否则 sendmessage 会回 `ret=-2 prepare failed`。 */
+	notifyStart?: () => Promise<unknown>;
+	notifyStop?: () => Promise<unknown>;
 	sendText: (p: { to: string; text: string; opts: { baseUrl: string; token: string; contextToken: string; timeoutMs: number } }) => Promise<unknown>;
 	sleep: (ms: number) => Promise<void>;
 	now: () => Date;
@@ -233,7 +236,9 @@ async function sendOne(cfg: GatewayConfig, state: GatewayState, deps: GatewayDep
 
 // ---------------------------------------------------------------- 主循环
 
-export function realDeps(logFile: string): GatewayDeps {
+export function realDeps(logFile: string, cfg?: GatewayConfig): GatewayDeps {
+	const cfgBaseUrl = () => cfg?.baseUrl ?? "";
+	const cfgToken = () => cfg?.token ?? "";
 	const log = (kind: string, fields: Record<string, unknown> = {}): void => {
 		try {
 			fs.mkdirSync(path.dirname(logFile), { recursive: true });
@@ -243,6 +248,14 @@ export function realDeps(logFile: string): GatewayDeps {
 		}
 	};
 	return {
+		async notifyStart() {
+			const mod = await import("@tencent-weixin/openclaw-weixin/dist/src/api/api.js");
+			return mod.notifyStart({ baseUrl: cfgBaseUrl(), token: cfgToken() });
+		},
+		async notifyStop() {
+			const mod = await import("@tencent-weixin/openclaw-weixin/dist/src/api/api.js");
+			return mod.notifyStop({ baseUrl: cfgBaseUrl(), token: cfgToken() });
+		},
 		async getUpdates(params) {
 			const mod = await import("@tencent-weixin/openclaw-weixin/dist/src/api/api.js");
 			return mod.getUpdates(params) as never;
@@ -264,9 +277,23 @@ export async function runGateway(cfg: GatewayConfig, deps: GatewayDeps, signal?:
 	let backoff = 1000;
 	let lastPollOk = 0;
 
+	// 上线握手：失败不阻断（离线模式仍可收消息），但一定要记录下来
+	try {
+		await deps.notifyStart?.();
+		deps.log("notify-start", {});
+	} catch (error) {
+		deps.log("notify-start-failed", { error: String(error) });
+	}
+
 	while (!signal?.aborted) {
 		try {
 			const resp = await deps.getUpdates({ baseUrl: cfg.baseUrl, token: cfg.token, get_updates_buf: state.syncBuf, timeoutMs: cfg.pollTimeoutMs, abortSignal: signal });
+			if (typeof resp.ret === "number" && resp.ret !== 0) {
+				deps.log("poll-rejected", { ret: resp.ret, errmsg: resp.errmsg });
+				await deps.sleep(Math.min(backoff, 10_000));
+				backoff = Math.min(backoff * 2, 60_000);
+				continue;
+			}
 			if (typeof resp.get_updates_buf === "string" && resp.get_updates_buf) state.syncBuf = resp.get_updates_buf;
 			lastPollOk = Date.now();
 			backoff = 1000;
@@ -299,6 +326,11 @@ export async function runGateway(cfg: GatewayConfig, deps: GatewayDeps, signal?:
 			pendingReply: state.pending ?? null,
 		});
 		await deps.sleep(300);
+	}
+	try {
+		await deps.notifyStop?.();
+	} catch {
+		/* 下线握手失败不影响退出 */
 	}
 	deps.log("stopped", {});
 }

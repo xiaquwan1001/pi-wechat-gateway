@@ -69,7 +69,7 @@ async function main(): Promise<number> {
 
 	if (cmd === "drain-once") {
 		ensureDirs({ outbox: p.outbox, working: p.working, sent: p.sent, failed: p.failed, pending: p.pending });
-		const deps: GatewayDeps = realDeps(p.log);
+		const deps: GatewayDeps = realDeps(p.log, cfg);
 		const state = { syncBuf: "", contextTokens: (readJson(p.context) as Record<string, string>) ?? {} };
 		const sent = await drainOutbox(cfg, state, deps);
 		console.log(`drained: ${sent} 条（看 ${p.sent} / ${p.failed}）`);
@@ -92,7 +92,7 @@ async function main(): Promise<number> {
 	process.on("SIGTERM", stop);
 	process.on("SIGINT", stop);
 	console.log(`pi-wechat-gateway 启动：user=${cfg.userId} state=${cfg.stateDir} 免打扰=${Math.floor(cfg.quietFrom / 60)}:${String(cfg.quietFrom % 60).padStart(2, "0")}→${Math.floor(cfg.quietTo / 60)}:${String(cfg.quietTo % 60).padStart(2, "0")}`);
-	await runGateway(cfg, realDeps(p.log), controller.signal);
+	await runGateway(cfg, realDeps(p.log, cfg), controller.signal);
 	return 0;
 }
 

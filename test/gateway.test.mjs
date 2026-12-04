@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { handleInbound, drainOutbox, bodyOf, quoteOf } from "../src/gateway.ts";
+import { handleInbound, drainOutbox, runGateway, bodyOf, quoteOf } from "../src/gateway.ts";
 import { drainPending, listPresence } from "../src/mailbox.ts";
 import { listOutbox, writeOutbox } from "../src/queue.ts";
 
@@ -172,6 +172,52 @@ test("presence：陈旧心跳不算在线", () => {
 	try {
 		writeFileSync(join(env.presenceDir, "1.json"), JSON.stringify({ pid: 1, cwd: "/tmp/a", heartbeatAt: new Date(Date.now() - 10 * 60_000).toISOString() }));
 		assert.deepEqual(listPresence(env.presenceDir), []);
+	} finally {
+		env.cleanup();
+	}
+});
+
+test("启动握手：notifyStart → 轮询 → 退出 notifyStop（顺序固定）", async () => {
+	const env = makeEnv();
+	try {
+		const calls = [];
+		const ac = new AbortController();
+		const deps = {
+			...env.deps,
+			notifyStart: async () => calls.push("start"),
+			notifyStop: async () => calls.push("stop"),
+			getUpdates: async () => {
+				calls.push("poll");
+				ac.abort();
+				return { msgs: [] };
+			},
+			sleep: async () => {},
+		};
+		await runGateway(env.cfg, deps, ac.signal);
+		assert.deepEqual(calls, ["start", "poll", "stop"]);
+		assert.equal(env.logs.some((l) => l.kind === "notify-start"), true);
+	} finally {
+		env.cleanup();
+	}
+});
+
+test("轮询被服务端拒绝（ret!=0）不得当作成功", async () => {
+	const env = makeEnv();
+	try {
+		const ac = new AbortController();
+		let polls = 0;
+		const deps = {
+			...env.deps,
+			getUpdates: async () => {
+				polls += 1;
+				if (polls >= 2) ac.abort();
+				return { msgs: [], ret: -14, errmsg: "session expired" };
+			},
+			sleep: async () => {},
+		};
+		await runGateway(env.cfg, deps, ac.signal);
+		assert.equal(env.logs.filter((l) => l.kind === "poll-rejected").length >= 1, true, "ret!=0 必须记 poll-rejected");
+		assert.equal(env.logs.filter((l) => l.kind === "poll-failed").length, 0);
 	} finally {
 		env.cleanup();
 	}

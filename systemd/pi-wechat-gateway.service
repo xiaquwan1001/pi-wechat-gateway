@@ -2,6 +2,9 @@
 Description=pi 微信网关：唯一持有 iLink 长轮询，多会话共用一条微信通道（明细见 ~/pi-plugins/pi-wechat-gateway）
 Documentation=file://%h/pi-plugins/pi-wechat-gateway/README.md
 After=network-online.target
+# 单通道：同一账号绝不连起两份（凭据/游标会互相踩）
+StartLimitBurst=3
+StartLimitIntervalSec=300
 
 [Service]
 Type=simple
@@ -15,9 +18,6 @@ Environment=https_proxy=http://127.0.0.1:7890
 Environment=no_proxy=localhost,127.0.0.1,::1,weixin.qq.com,qq.com,ustc.edu.cn,edu.cn
 Restart=on-failure
 RestartSec=10
-# 单通道：同一账号绝不连起两份（凭据/游标会互相踩）
-StartLimitBurst=3
-StartLimitIntervalSec=300
 StandardOutput=journal
 StandardError=journal
 
