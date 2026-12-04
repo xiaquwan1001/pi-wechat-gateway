@@ -99,6 +99,9 @@ async function lifecycle(verb: "start" | "stop" | "restart", rest: string[], hea
 		console.log(r.ok ? "已停止。" : `停止失败：${r.text}`);
 		return r.ok ? 0 : 1;
 	}
+	// 启动限流（start-limit-hit）会让单元停在 failed，后续 start 全是 ExitCode 1；
+	// 这里先清一次失败态，避免「restart 报了一行提示就静默停着」（2026-12-05 实踩）。
+	systemctl("reset-failed");
 	if (verb === "restart") {
 		const r = systemctl("restart");
 		if (!r.ok) {
@@ -303,9 +306,21 @@ async function main(): Promise<number> {
 			login: readLogin(cfg.stateDir),
 			outbox: listOutbox(p.outbox).length,
 			// 收不到消息时先看这里：路由命中了但目标会话不在名册（pi-mailbox presence）就会停在这
+			// 每条带 slug 与等了多久：压在 pending 里一夜的消息会被当「积压」补投
 			pending: (() => {
 				try {
-					return fs.readdirSync(p.pending).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
+					return fs
+						.readdirSync(p.pending)
+						.filter((f) => f.endsWith(".json"))
+						.map((f) => {
+							try {
+								const item = JSON.parse(fs.readFileSync(path.join(p.pending, f), "utf8")) as { slug?: string; at?: string; sentAt?: string };
+								const at = Date.parse(String(item.sentAt ?? item.at ?? "")) || 0;
+								return { slug: item.slug ?? f.replace(/\.json$/, ""), ageSec: at ? Math.round((Date.now() - at) / 1000) : null };
+							} catch {
+								return { file: f };
+							}
+						});
 				} catch {
 					return [];
 				}

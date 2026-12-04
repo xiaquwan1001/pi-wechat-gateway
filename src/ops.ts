@@ -56,6 +56,9 @@ export function systemctl(verb: string, run: Run = execRun, withUnit = true): Sy
 			hint = "单元未安装：先跑 `pi-wechat-gateway install`（会写好 systemd 单元并 enable）";
 		} else if (/Failed to connect to bus|No medium found|XDG_RUNTIME_DIR/i.test(text)) {
 			hint = "找不到 user systemd 会话：确认当前是登录会话（不要在裸 tty/未登录的 root shell 里跑）";
+		} else if (/start-limit-hit|Start request repeated too quickly/i.test(text)) {
+			// 短时间内反复 start/restart 会触发 systemd 的启动限流：单元此时是 failed，网关静默停着
+			hint = "触发 systemd 启动限流（单元已是 failed）：先 `systemctl --user reset-failed pi-wechat-gateway.service` 再 start";
 		}
 	}
 	return { ok, code: r.code, text, hint };

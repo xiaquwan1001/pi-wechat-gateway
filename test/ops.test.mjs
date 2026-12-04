@@ -64,6 +64,12 @@ test("墓碑挡住旧插件凭据：清掉后 loadConfig 不退回 legacy 文件
 	rmSync(root, { recursive: true, force: true });
 });
 
+test("systemctl：启动限流（start-limit-hit）要翻成 reset-failed 提示", () => {
+	const r = systemctl("start", () => ({ code: 1, out: "", err: "Job for pi-wechat-gateway.service failed. See \"systemctl --user status\".\nStart request repeated too quickly." }));
+	assert.equal(r.ok, false);
+	assert.match(r.hint ?? "", /reset-failed/);
+});
+
 test("systemctl：单元没装 → 翻译成 install 提示（不泄漏原始依赖）", () => {
 	const notLoaded = systemctl("start", () => ({ code: 5, out: "", err: "Failed to start pi-wechat-gateway.service: Unit pi-wechat-gateway.service not found." }));
 	assert.equal(notLoaded.ok, false);
