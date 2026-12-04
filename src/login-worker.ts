@@ -33,8 +33,9 @@ async function main(): Promise<void> {
 		return;
 	}
 	fs.writeFileSync(credFile, `${JSON.stringify({ token: result.botToken, userId: result.userId, baseUrl: result.baseUrl, accountId: result.accountId, savedAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 });
-	// 新账号 = 新游标：旧 buf/context 一律作废，避免把旧账号的消息带进来
-	for (const f of ["sync.json", "context-tokens.json", "pending-reply.json"]) {
+	// 新账号 = 新游标：旧 buf/context 一律作废，避免把旧账号的消息带进来。
+	// `credentials.cleared` 是「凭据被主动清除」的墓碑（阻止退回旧插件凭据），重配成功即失效。
+	for (const f of ["sync.json", "context-tokens.json", "pending-reply.json", "credentials.cleared"]) {
 		try {
 			fs.rmSync(path.join(stateDir, f), { force: true });
 		} catch {

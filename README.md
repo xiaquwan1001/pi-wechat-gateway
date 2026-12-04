@@ -42,16 +42,56 @@
 - `requiresReply=true` 会把该会话记为「最近提问」：用户不引用、不带前缀直接回，也回到它（TTL 30 min）；
 - 发送失败重试 3 次后落 `failed/`，不丢证据。
 
-## 命令
+## 命令（给人用）
+
+装一次就够（写好 `~/.local/bin/pi-wechat-gateway` 符号链接 + systemd 单元并 enable）：
 
 ```bash
-node src/main.ts status            # 心跳 / 队列长度 / 在线会话 / 凭据来源 / 免打扰窗口
-node src/main.ts run               # 前台跑（systemd 用这个）
-node src/main.ts send <slug> <text…> [--priority=urgent] [--reply]
-node src/main.ts drain-once        # 只跑一轮发送（不碰长轮询）
-node src/main.ts check-credentials # 凭据能否解析
-npm test                           # 16 项：路由/免打扰/合并/重试/pending/引用
+pi-wechat-gateway install
 ```
+
+日常：
+
+```bash
+pi-wechat-gateway status                     # 服务/心跳/队列/凭据/在线会话（JSON）
+pi-wechat-gateway start [--wait=20]          # 启动并等心跳变新鲜（旧心跳不算，见下）
+pi-wechat-gateway stop
+pi-wechat-gateway restart [--wait=20]
+pi-wechat-gateway credentials                # 凭据来源 / 是否被清除（无凭据退出码 3）
+pi-wechat-gateway credentials refresh [--wait]   # 停网关 → 扫码重配 →（--wait 成功后）拉起网关
+pi-wechat-gateway credentials clear [--yes]  # 停网关 + 删凭据与游标 + 写墓碑
+pi-wechat-gateway send <slug> <text…> [--priority=digest|now|urgent] [--reply]
+pi-wechat-gateway drain-once                 # 只跑一轮发送（排查发送失败用）
+pi-wechat-gateway login | login-status | login-code <数字>   # 底层配对原语（refresh 内部就用它们）
+pi-wechat-gateway run                        # 前台跑（systemd ExecStart）
+pi-wechat-gateway install | uninstall
+```
+
+语义与坑：
+
+- **`start`/`restart` 的 `--wait` 认「启动之后的新心跳」**：重启瞬间磁盘上还躺着上个进程 30 秒前的心跳，
+  只判「新鲜」会假绿（已踩）。
+- **`credentials clear` 写墓碑 `~/.pi/wechat/credentials.cleared`**：否则 `loadConfig` 会退回去读旧插件那份
+  （可能已解绑），表现是「清了却还在轮询 / 一直 `-2`」。重配成功（`login-worker` 写新凭据）自动删墓碑。
+- **`clear` 会先停网关**：长轮询是单实例的，凭据没了却还在轮询只会制造噪音。
+- 退出码：`0` 成功 / `2` 用法错误或需要 `--yes` / `3` 无凭据 / `4` systemd 单元未安装或不可用 / `1` 操作失败。
+- 单测里 **`PI_WECHAT_SYSTEMD=off`**：systemd user manager 是按用户的，不受 `HOME` 隔离，测试真调
+  `systemctl` 会停掉生产网关（2026-12-04 被 `ops.test` 的 clear 用例实锤过一次）。
+
+**扫码配对（推荐，2026-12-04 起用这条）**：
+
+```bash
+pi-wechat-gateway credentials refresh --wait   # 出二维码链接，扫码成功后自动拉起网关
+pi-wechat-gateway login-status                 # {"stage":"qr|connected|failed", ...}
+pi-wechat-gateway login-code 123456            # 手机微信要求输入数字时用
+```
+
+配对进程与 CLI 之间只通过 `~/.pi/wechat/login.{json,log,fifo}` 交换（官方流程会读 stdin，所以跑在独立子进程里，
+stdin 接 FIFO）。成功后写 `~/.pi/wechat/credentials.json`（0600）并作废旧游标。
+网关**优先**读这份凭据；旧插件的 `~/.pi/agent/wechat-assistant/credentials.json` 只在没有新凭据且**没有墓碑**时兜底。
+
+> 历史教训：iLink 的 `sendmessage` 需要会话 `context_token`，旧插件那份停在 2026-11-12，
+> 于是它后期一直回 `ret=-2 prepare failed`，失败被吞进 outbox 没人发现。重新配对后即恢复。
 
 ## 切到网关（P2b，尚未执行）
 
@@ -83,6 +123,13 @@ stdin 接 FIFO）。成功后写 `~/.pi/wechat/credentials.json`（0600）并作
 
 ## 已踩的坑（改代码前先看）
 
+### 2026-12-04：命令行入口是符号链接 → 「是否被直接执行」判断必须 realpath
+
+- 现象：`~/.local/bin/pi-wechat-gateway status` 什么都不输出、退出码 0。
+- 根因：`path.resolve(argv[1])` 得到的是 `~/.local/bin/pi-wechat-gateway`，与 `import.meta.url` 不等，
+  于是 `invokedDirectly` 为假、`main()` 根本没跑。
+- 修复：`fs.realpathSync(path.resolve(argv[1]))` 再比较；import 自检仍然不执行（`main-import` 门禁在）。
+
 ### 2026-12-04：`node -e "await import('./src/main.ts')"` 起了一次真网关，空转长轮询 37 分钟
 
 - **现象**：写 `main.ts` 后用 import 自检「模块能不能加载」，命令不返回，直到 37 分钟后被超时杀掉。
@@ -98,7 +145,7 @@ stdin 接 FIFO）。成功后写 `~/.pi/wechat/credentials.json`（0600）并作
 
 ## 还没做（明确边界）
 
-- 扫码登录子命令（当前复用旧凭据；失效时日志会写 `session-expired` 并退出，不会空转）；
+- ~~扫码登录子命令~~ 已有（`credentials refresh` / `login` / `login-code`）；
 - 图片/文件入站（出站媒体走官方 `send.js`，但本条链路目前只处理文本）；
 - hub 会话（无主消息落到 `hub` slug，等 P2b 建一个专属会话）；
 - 多账号（一个账号足够覆盖「单通道多会话」的需求）。

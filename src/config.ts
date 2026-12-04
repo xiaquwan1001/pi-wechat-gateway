@@ -8,6 +8,7 @@ export type GatewayConfig = {
 	userId: string;
 	stateDir: string;
 	credentialsFile: string;
+	credentialCleared: boolean;
 	mailboxDir: string;
 	presenceDir: string;
 	quietFrom: number; // 分钟数（0-1439）
@@ -49,7 +50,10 @@ export function loadConfig(): GatewayConfig {
 	const stateDir = envStr("PI_WECHAT_STATE", path.join(home(), ".pi", "wechat"));
 	// 优先用网关自己扫码得到的凭据；没有再退回旧插件那份（兼容/过渡）
 	const ownCreds = path.join(stateDir, "credentials.json");
-	const credentialsFile = envStr("PI_WECHAT_CREDENTIALS", fs.existsSync(ownCreds) ? ownCreds : path.join(home(), ".pi", "agent", "wechat-assistant", "credentials.json"));
+	// 有墓碑（`pi-wechat-gateway credentials clear`）就不再退回旧插件凭据：那份可能已解绑，
+	// 静默读回来会表现为「清除了却还在轮询 / 一直 -2」，比没有凭据更难查。
+	const cleared = fs.existsSync(path.join(stateDir, "credentials.cleared"));
+	const credentialsFile = envStr("PI_WECHAT_CREDENTIALS", fs.existsSync(ownCreds) || cleared ? ownCreds : path.join(home(), ".pi", "agent", "wechat-assistant", "credentials.json"));
 	const creds = ((): Credentials => {
 		try {
 			return loadCredentials(credentialsFile);
@@ -64,6 +68,7 @@ export function loadConfig(): GatewayConfig {
 		userId: creds.userId,
 		stateDir,
 		credentialsFile,
+		credentialCleared: cleared,
 		mailboxDir,
 		presenceDir: path.join(mailboxDir, "presence"),
 		quietFrom: parseClock(envStr("PI_WECHAT_QUIET_FROM", "23:40"), 23 * 60 + 40),
