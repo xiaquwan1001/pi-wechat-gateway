@@ -53,7 +53,7 @@ pi-wechat-gateway install
 日常：
 
 ```bash
-pi-wechat-gateway status                     # 服务/心跳/队列/凭据/在线会话（JSON）
+pi-wechat-gateway status                     # 服务/心跳/队列/凭据/在线会话/待投递（JSON）
 pi-wechat-gateway start [--wait=20]          # 启动并等心跳变新鲜（旧心跳不算，见下）
 pi-wechat-gateway stop
 pi-wechat-gateway restart [--wait=20]

@@ -6,6 +6,7 @@ export type GatewayConfig = {
 	baseUrl: string;
 	token: string;
 	userId: string;
+	accountId: string;
 	stateDir: string;
 	credentialsFile: string;
 	credentialCleared: boolean;
@@ -66,6 +67,7 @@ export function loadConfig(): GatewayConfig {
 		baseUrl: envStr("PI_WECHAT_BASE_URL", creds.baseUrl || "https://ilinkai.weixin.qq.com"),
 		token: creds.token,
 		userId: creds.userId,
+		accountId: creds.accountId ?? "",
 		stateDir,
 		credentialsFile,
 		credentialCleared: cleared,

@@ -302,6 +302,14 @@ async function main(): Promise<number> {
 			},
 			login: readLogin(cfg.stateDir),
 			outbox: listOutbox(p.outbox).length,
+			// 收不到消息时先看这里：路由命中了但目标会话不在名册（pi-mailbox presence）就会停在这
+			pending: (() => {
+				try {
+					return fs.readdirSync(p.pending).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
+				} catch {
+					return [];
+				}
+			})(),
 			online: listPresence(cfg.presenceDir).map((x) => ({ pid: x.pid, cwd: x.cwd })),
 			quiet: `${String(Math.floor(cfg.quietFrom / 60)).padStart(2, "0")}:${String(cfg.quietFrom % 60).padStart(2, "0")}–${String(Math.floor(cfg.quietTo / 60)).padStart(2, "0")}:${String(cfg.quietTo % 60).padStart(2, "0")}`,
 		};

@@ -13,7 +13,7 @@ import path from "node:path";
 import type { GatewayConfig } from "./config.ts";
 import { gwPaths } from "./config.ts";
 import { ensureDirs, listOutbox, claim, finish, readItem, type OutboxItem } from "./queue.ts";
-import { importContextTokens, importCursor, type LegacyCursor, type LegacyTokens } from "./migrate.ts";
+import { cursorBelongsToBot, importContextTokens, importCursor, type LegacyCursor, type LegacyTokens } from "./migrate.ts";
 import { deliverInbox, drainPending, findPidForSlug, writePending } from "./mailbox.ts";
 import { formatOutbound, mergeDigest, priorityOf, routeInbound, shouldSend, type Priority } from "./router.ts";
 
@@ -91,7 +91,15 @@ function loadLegacyState(): { syncBuf: string; contextTokens: Record<string, str
 	};
 }
 
-function loadState(p: ReturnType<typeof gwPaths>): GatewayState {
+/**
+ * 读游标/上下文，并把「属于别的 bot 的游标」丢掉。
+ * 换绑后复用旧游标 = ret=0、零消息、游标不动（静默瘫痪），必须靠 buf 里的 accountId 认出来。
+ */
+export function resolveState(
+	p: ReturnType<typeof gwPaths>,
+	accountId?: string | null,
+	legacyOverride?: { syncBuf: string; contextTokens: Record<string, string> } | null,
+): { state: GatewayState; dropped: string[] } {
 	const read = <T>(file: string): T | null => {
 		try {
 			return JSON.parse(fs.readFileSync(file, "utf8")) as T;
@@ -102,11 +110,31 @@ function loadState(p: ReturnType<typeof gwPaths>): GatewayState {
 	const sync = read<{ buf?: string }>(p.sync);
 	const ctx = read<Record<string, string>>(p.context);
 	const pending = read<{ slug?: string; at?: number }>(path.join(path.dirname(p.sync), "pending-reply.json"));
-	const legacy = sync === null && ctx === null ? loadLegacyState() : { syncBuf: "", contextTokens: {} };
+	const dropped: string[] = [];
+
+	let syncBuf = sync?.buf ?? "";
+	if (syncBuf && !cursorBelongsToBot(syncBuf, accountId)) {
+		dropped.push("sync-cursor");
+		syncBuf = "";
+	}
+	let contextTokens = ctx ?? null;
+	if (sync === null && ctx === null) {
+		const legacy = legacyOverride ?? loadLegacyState();
+		if (legacy.syncBuf && !cursorBelongsToBot(legacy.syncBuf, accountId)) {
+			// 旧插件的游标属于旧 bot；旧 context token 同理不可用（会话级密钥）
+			dropped.push("legacy-cursor", "legacy-context");
+		} else {
+			syncBuf = legacy.syncBuf;
+			contextTokens = legacy.contextTokens;
+		}
+	}
 	return {
-		syncBuf: sync?.buf ?? legacy.syncBuf,
-		contextTokens: ctx ?? legacy.contextTokens,
-		pending: pending?.slug && typeof pending.at === "number" ? { slug: pending.slug, at: pending.at } : undefined,
+		state: {
+			syncBuf,
+			contextTokens: contextTokens ?? {},
+			pending: pending?.slug && typeof pending.at === "number" ? { slug: pending.slug, at: pending.at } : undefined,
+		},
+		dropped,
 	};
 }
 
@@ -278,7 +306,8 @@ export function realDeps(logFile: string, cfg?: GatewayConfig): GatewayDeps {
 export async function runGateway(cfg: GatewayConfig, deps: GatewayDeps, signal?: AbortSignal): Promise<void> {
 	const p = gwPaths(cfg.stateDir);
 	ensureDirs({ outbox: p.outbox, working: p.working, sent: p.sent, failed: p.failed, pending: p.pending });
-	const state = loadState(p);
+	const { state, dropped } = resolveState(p, cfg.accountId);
+	if (dropped.length) deps.log("state-reset", { dropped, accountId: cfg.accountId });
 	let backoff = 1000;
 	let lastPollOk = 0;
 
