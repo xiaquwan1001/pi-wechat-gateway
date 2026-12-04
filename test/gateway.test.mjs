@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { handleInbound, drainOutbox, runGateway, bodyOf, quoteOf } from "../src/gateway.ts";
+import { handleInbound, drainOutbox, runGateway, bodyOf, quoteOf, sentAtOf } from "../src/gateway.ts";
 import { drainPending, listPresence } from "../src/mailbox.ts";
 import { listOutbox, writeOutbox } from "../src/queue.ts";
 
@@ -61,7 +61,7 @@ test("入站：带前缀 + 在线 → 直接进信箱，并记录 context_token"
 		const files = readdirSync(join(env.mailboxDir, "inbox", "4242"));
 		assert.equal(files.length, 1);
 		const msg = JSON.parse(readFileSync(join(env.mailboxDir, "inbox", "4242", files[0]), "utf8"));
-		assert.equal(msg.text, "【微信·proj-a】跑一下测试");
+		assert.equal(msg.text, "【微信】跑一下测试");
 		assert.equal(msg.from, "wechat:proj-a");
 	} finally {
 		env.cleanup();
@@ -79,8 +79,13 @@ test("入站：引用回复按被引用消息里的 [slug] 路由；离线则落
 			env.deps,
 		);
 		assert.equal(out.slug, "lobcorp");
-		const pending = JSON.parse(readFileSync(join(env.stateDir, "pending", "lobcorp.json"), "utf8"));
-		assert.match(pending.text, /【微信·lobcorp】确认/);
+		const pendingFiles = readdirSync(join(env.stateDir, "pending"));
+		assert.equal(pendingFiles.length, 1);
+		const pending = JSON.parse(readFileSync(join(env.stateDir, "pending", pendingFiles[0]), "utf8"));
+		// pending 存原始正文 + 发送时刻；前缀（含积压标记）在补投时才生成
+		assert.equal(pending.slug, "lobcorp");
+		assert.equal(pending.text, "确认");
+		assert.equal(typeof pending.sentAt, "string");
 	} finally {
 		env.cleanup();
 	}
@@ -104,8 +109,80 @@ test("离线 pending：会话上线后由 drainPending 投递并清掉", () => {
 		assert.equal(drainPending(join(env.stateDir, "pending"), env.presenceDir, env.mailboxDir).length, 0, "不在线时不投");
 		env.presence(99, "/tmp/late");
 		assert.deepEqual(drainPending(join(env.stateDir, "pending"), env.presenceDir, env.mailboxDir), ["late"]);
-		assert.equal(existsSync(join(env.stateDir, "pending", "late.json")), false);
+		assert.equal(readdirSync(join(env.stateDir, "pending")).length, 0);
 		assert.equal(readdirSync(join(env.mailboxDir, "inbox", "99")).length, 1);
+	} finally {
+		env.cleanup();
+	}
+});
+
+test("离线 pending：同一会话多条不互相覆盖，按入队顺序补投", () => {
+	const env = makeEnv();
+	try {
+		for (const t of ["第一条", "第二条", "第三条"]) {
+			handleInbound(env.cfg, { from_user_id: "me", item_list: [{ type: 1, text_item: { text: `@late ${t}` } }] }, state(), env.deps);
+		}
+		assert.equal(readdirSync(join(env.stateDir, "pending")).length, 3, "旧版按 slug 存名，第二条会顶掉第一条");
+		env.presence(99, "/tmp/late");
+		assert.deepEqual(drainPending(join(env.stateDir, "pending"), env.presenceDir, env.mailboxDir, { now: env.deps.now() }), ["late", "late", "late"]);
+		// 文件名即投递顺序（pi-mailbox 按文件名排序投递）：同一毫秒多条也不能乱序
+		const inbox = readdirSync(join(env.mailboxDir, "inbox", "99")).sort();
+		const texts = inbox.map((f) => JSON.parse(readFileSync(join(env.mailboxDir, "inbox", "99", f), "utf8")).text);
+		assert.deepEqual(texts, ["【微信】第一条", "【微信】第二条", "【微信】第三条"]);
+	} finally {
+		env.cleanup();
+	}
+});
+
+test("积压消息：补投时带年龄标记，新旧消息一眼能分开", () => {
+	const env = makeEnv();
+	try {
+		// 用户 3 小时前的指令，会话一直不在线
+		const sentAt = new Date(Date.parse("2026-12-04T12:00:00+08:00") - 3 * 60 * 60_000).toISOString();
+		handleInbound(
+			env.cfg,
+			{ from_user_id: "me", create_time_ms: Date.parse(sentAt), item_list: [{ type: 1, text_item: { text: "@late 跑一下测试" } }] },
+			state(),
+			env.deps,
+		);
+		env.presence(99, "/tmp/late");
+		drainPending(join(env.stateDir, "pending"), env.presenceDir, env.mailboxDir, { now: env.deps.now(), staleAfterMs: env.cfg.staleAfterMs });
+		const files = readdirSync(join(env.mailboxDir, "inbox", "99"));
+		assert.equal(files.length, 1);
+		const text = JSON.parse(readFileSync(join(env.mailboxDir, "inbox", "99", files[0]), "utf8")).text;
+		assert.match(text, /^【微信·积压 3 小时（12-04 09:00 发出）→ 先确认是否仍要执行】跑一下测试$/);
+	} finally {
+		env.cleanup();
+	}
+});
+
+test("积压消息：网关停机后补回的历史消息（create_time_ms 很旧）在线也带标记", () => {
+	const env = makeEnv();
+	try {
+		env.presence(4242, "/tmp/proj-a");
+		const old = Date.parse("2026-12-02T12:00:00+08:00");
+		handleInbound(env.cfg, { from_user_id: "me", create_time_ms: old, item_list: [{ type: 1, text_item: { text: "@proj-a 昨天的活" } }] }, state(), env.deps);
+		const files = readdirSync(join(env.mailboxDir, "inbox", "4242"));
+		const text = JSON.parse(readFileSync(join(env.mailboxDir, "inbox", "4242", files[0]), "utf8")).text;
+		assert.match(text, /积压 2 天/);
+		assert.match(text, /秒|分钟|小时|天/);
+	} finally {
+		env.cleanup();
+	}
+});
+
+test("旧格式 pending（<slug>.json 且正文已带前缀）照旧可投，不重复加前缀", () => {
+	const env = makeEnv();
+	try {
+		mkdirSync(join(env.stateDir, "pending"), { recursive: true });
+		writeFileSync(
+			join(env.stateDir, "pending", "late.json"),
+			JSON.stringify({ slug: "late", text: "【微信·late】旧格式", at: "2026-12-04T04:00:00.000Z" }),
+		);
+		env.presence(99, "/tmp/late");
+		assert.deepEqual(drainPending(join(env.stateDir, "pending"), env.presenceDir, env.mailboxDir), ["late"]);
+		const files = readdirSync(join(env.mailboxDir, "inbox", "99"));
+		assert.equal(JSON.parse(readFileSync(join(env.mailboxDir, "inbox", "99", files[0]), "utf8")).text, "【微信·late】旧格式");
 	} finally {
 		env.cleanup();
 	}
@@ -222,4 +299,13 @@ test("轮询被服务端拒绝（ret!=0）不得当作成功", async () => {
 	} finally {
 		env.cleanup();
 	}
+});
+
+test("sentAtOf：消息级缺失时退回 item 级 create_time_ms", () => {
+	const now = new Date("2026-12-04T12:00:00+08:00");
+	const nowMs = now.getTime();
+	assert.equal(sentAtOf({ create_time_ms: nowMs - 1000 }, now), nowMs - 1000);
+	assert.equal(sentAtOf({ item_list: [{ create_time_ms: nowMs - 5000 }] }, now), nowMs - 5000);
+	assert.equal(sentAtOf({ create_time_ms: 0, item_list: [{ create_time_ms: nowMs - 2000 }] }, now), nowMs - 2000);
+	assert.equal(sentAtOf({}, now), null);
 });

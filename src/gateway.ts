@@ -15,7 +15,7 @@ import { gwPaths } from "./config.ts";
 import { ensureDirs, listOutbox, claim, finish, readItem, type OutboxItem } from "./queue.ts";
 import { cursorBelongsToBot, importContextTokens, importCursor, type LegacyCursor, type LegacyTokens } from "./migrate.ts";
 import { deliverInbox, drainPending, findPidForSlug, writePending } from "./mailbox.ts";
-import { formatOutbound, mergeDigest, priorityOf, routeInbound, shouldSend, type Priority } from "./router.ts";
+import { formatInbound, formatOutbound, mergeDigest, priorityOf, routeInbound, shouldSend, trustedSentAt, type Priority } from "./router.ts";
 
 const MAX_ATTEMPTS = 3;
 
@@ -60,6 +60,20 @@ export function bodyOf(msg: WeixinMsg): string {
 		if (text) return text;
 	}
 	return "";
+}
+
+/**
+ * 消息的真实发送时刻（ms）：消息级 `create_time_ms` 缺失时用 item 级的。
+ * 两个都没有/都不可信就返回 null，调用方退回「收到时刻」。
+ */
+export function sentAtOf(msg: WeixinMsg, now: Date): number | null {
+	const top = trustedSentAt(msg.create_time_ms, now);
+	if (top !== null) return top;
+	for (const item of msg.item_list ?? []) {
+		const t = trustedSentAt(item.create_time_ms, now);
+		if (t !== null) return t;
+	}
+	return null;
 }
 
 /** 引用回复的原文：优先 ref_msg.title，其次 ref_msg.message_item 的文本。 */
@@ -172,18 +186,29 @@ export function handleInbound(cfg: GatewayConfig, msg: WeixinMsg, state: Gateway
 	const pendingFresh = state.pending && deps.now().getTime() - state.pending.at < cfg.requireReplyTtlMs ? state.pending.slug : null;
 	const route = routeInbound({ text, quotedText: quoteOf(msg), from }, { pendingSlug: pendingFresh, hubSlug: cfg.hubSlug });
 	if (!route.slug) return null;
-	const body = `【微信·${route.slug}】${route.body}`;
+	const now = deps.now();
+	// 发送时刻优先用消息自带的 create_time_ms（网关停机后补回的历史消息靠它认年龄），不可信才用收到时刻
+	const sentAtMs = sentAtOf(msg, now);
+	const sentAt = new Date(sentAtMs ?? now.getTime());
+	const body = formatInbound(route.body, { now, sentAt, staleAfterMs: cfg.staleAfterMs });
 	const p = gwPaths(cfg.stateDir);
 	const pid = findPidForSlug(cfg.presenceDir, route.slug);
 	let file: string;
 	if (pid) {
-		file = deliverInbox(cfg.mailboxDir, pid, body, `wechat:${route.slug}`);
+		file = deliverInbox(cfg.mailboxDir, pid, body, `wechat:${route.slug}`, { now, ttlMs: cfg.inboxTtlMs });
 	} else {
-		file = writePending(p.pending, { slug: route.slug, text: body, at: new Date().toISOString() });
+		// 存原始正文 + 发送时刻：投递时按当时年龄重算前缀（不会把压了一晚的消息当刚发的）
+		file = writePending(p.pending, { slug: route.slug, text: route.body, at: now.toISOString(), sentAt: sentAt.toISOString() });
 	}
 	// 定向回复（引用/前缀）消费掉「最近提问」；落到 hub 则保持
 	if (route.reason === "quote" || route.reason === "prefix") state.pending = undefined;
-	deps.log("inbound", { slug: route.slug, reason: route.reason, pill: pid ?? "pending", chars: route.body.length });
+	deps.log("inbound", {
+		slug: route.slug,
+		reason: route.reason,
+		pill: pid ?? "pending",
+		chars: route.body.length,
+		ageMs: Math.max(0, now.getTime() - sentAt.getTime()),
+	});
 	return { slug: route.slug, file };
 }
 
@@ -350,7 +375,11 @@ export async function runGateway(cfg: GatewayConfig, deps: GatewayDeps, signal?:
 
 		const sent = await drainOutbox(cfg, state, deps);
 		saveState(p, state);
-		const delivered = drainPending(p.pending, cfg.presenceDir, cfg.mailboxDir);
+		const delivered = drainPending(p.pending, cfg.presenceDir, cfg.mailboxDir, {
+			now: deps.now(),
+			staleAfterMs: cfg.staleAfterMs,
+			inboxTtlMs: cfg.inboxTtlMs,
+		});
 		saveJson(p.heartbeat, {
 			at: new Date().toISOString(),
 			pid: process.pid,

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+	ageText,
+	formatInbound,
 	formatOutbound,
 	inQuietHours,
 	mergeDigest,
@@ -9,6 +11,7 @@ import {
 	routeInbound,
 	shouldSend,
 	slugFromQuote,
+	trustedSentAt,
 } from "../src/router.ts";
 import { slugFor } from "../src/slug.ts";
 
@@ -79,4 +82,37 @@ test("旧插件状态平移：游标与 context token", async () => {
 	assert.equal(importCursor(null), "");
 	assert.deepEqual(importContextTokens({ tokens: { u1: "t1", u2: "  " } }), { u1: "t1" });
 	assert.deepEqual(importContextTokens(null), {});
+});
+
+test("formatInbound：新鲜消息只带【微信】；积压消息自报年龄与发送时刻", () => {
+	const now = new Date("2026-12-04T12:00:00+08:00");
+	assert.equal(formatInbound("跑一下测试", { now, sentAt: new Date("2026-12-04T11:55:00+08:00") }), "【微信】跑一下测试");
+	assert.equal(formatInbound("跑一下测试", { now, sentAt: null }), "【微信】跑一下测试");
+	assert.equal(
+		formatInbound("跑一下测试", { now, sentAt: new Date("2026-12-04T09:00:00+08:00") }),
+		"【微信·积压 3 小时（12-04 09:00 发出）→ 先确认是否仍要执行】跑一下测试",
+	);
+	// 阈值可调；临界值按 >= 判定（宁可多标一次）
+	assert.equal(formatInbound("x", { now, sentAt: new Date("2026-12-04T11:50:00+08:00"), staleAfterMs: 10 * 60_000 }).startsWith("【微信·积压"), true);
+	assert.equal(formatInbound("x", { now, sentAt: new Date("2026-12-04T11:50:01+08:00"), staleAfterMs: 10 * 60_000 }), "【微信】x");
+});
+
+test("ageText：分钟/小时/天的量级", () => {
+	assert.equal(ageText(30_000), "1 分钟");
+	assert.equal(ageText(59 * 60_000), "59 分钟");
+	assert.equal(ageText(60 * 60_000), "1 小时");
+	assert.equal(ageText(23 * 3600_000), "23 小时");
+	assert.equal(ageText(48 * 3600_000), "2 天");
+});
+
+test("trustedSentAt：秒/毫秒都认，明显离谱的（未来/太旧/0）判为不可信", () => {
+	const now = new Date("2026-12-04T12:00:00+08:00");
+	const nowMs = now.getTime();
+	assert.equal(trustedSentAt(nowMs - 60_000, now), nowMs - 60_000);
+	const asSec = Math.floor((nowMs - 60_000) / 1000);
+	assert.ok(Math.abs((trustedSentAt(asSec, now) ?? 0) - (nowMs - 60_000)) < 1000, "秒级时间戳按 ×1000 换算（误差 <1s）");
+	assert.equal(trustedSentAt(undefined, now), null);
+	assert.equal(trustedSentAt(0, now), null);
+	assert.equal(trustedSentAt(nowMs + 10 * 60_000, now), null, "未来 10 分钟不可信");
+	assert.equal(trustedSentAt(nowMs - 30 * 24 * 3600_000, now), null, "30 天前不可信（可能是脏数据）");
 });
