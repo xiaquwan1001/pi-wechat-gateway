@@ -61,13 +61,13 @@ test("mergeDigest / priorityOf", () => {
 	assert.equal(priorityOf(undefined), "digest");
 });
 
-test("slugFor 与 pi-nightly 同口径（跨包契约）", async () => {
+test("slugFor 与 boot-agents 的 nightly 扩展同口径（跨包契约）", async () => {
 	const home = (await import("node:os")).homedir();
 	assert.equal(slugFor(home), "home");
 	assert.equal(slugFor("/tmp/lobcorp-remake-rs"), "lobcorp-remake-rs");
-	// 存在 pi-nightly 时逐字对拍，防止两边各改一半
+	// 存在 boot-agents/extensions/nightly.ts 时逐字对拍，防止两边各改一半
 	try {
-		const mod = await import(process.env.PI_NIGHTLY_PLUGIN ? `${process.env.PI_NIGHTLY_PLUGIN}/extensions/pi-nightly.ts` : "/home/xuqianhui/pi-plugins/pi-nightly/extensions/pi-nightly.ts");
+		const mod = await import(process.env.PI_NIGHTLY_PLUGIN ? `${process.env.PI_NIGHTLY_PLUGIN}/extensions/nightly.ts` : "/home/xuqianhui/pi-plugins/boot-agents/extensions/nightly.ts");
 		for (const p of ["/tmp/a", "/tmp/lobcorp-remake-rs", home, "/tmp/中文 目录"]) {
 			assert.equal(slugFor(p), mod.slugFor(p), `slug 口径漂移：${p}`);
 		}
