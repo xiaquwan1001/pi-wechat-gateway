@@ -133,7 +133,12 @@ export function handleInbound(cfg: GatewayConfig, msg: WeixinMsg, state: Gateway
 	const text = bodyOf(msg).trim();
 	if (!text) return null;
 	const from = String(msg.from_user_id ?? "");
-	if (from && from !== cfg.userId) return null; // 只认自己的账号（凭据里的 userId）
+	if (from && from !== cfg.userId) {
+		// 换绑/多账号时最常见的「发了没反应」：消息来自另一个 bot 会话。留痕，别让它静默消失。
+		const mask = (v: string) => (v.length > 12 ? `${v.slice(0, 6)}…${v.slice(-4)}` : v);
+		deps.log("inbound-dropped", { reason: "from-mismatch", from: mask(from), expect: mask(cfg.userId) });
+		return null;
+	}
 	if (msg.context_token) state.contextTokens[from || "default"] = msg.context_token;
 
 	const pendingFresh = state.pending && deps.now().getTime() - state.pending.at < cfg.requireReplyTtlMs ? state.pending.slug : null;
@@ -297,6 +302,7 @@ export async function runGateway(cfg: GatewayConfig, deps: GatewayDeps, signal?:
 			if (typeof resp.get_updates_buf === "string" && resp.get_updates_buf) state.syncBuf = resp.get_updates_buf;
 			lastPollOk = Date.now();
 			backoff = 1000;
+			if ((resp.msgs ?? []).length > 0) deps.log("poll-msgs", { n: resp.msgs!.length });
 			for (const msg of resp.msgs ?? []) handleInbound(cfg, msg, state, deps);
 			saveState(p, state);
 		} catch (error) {
