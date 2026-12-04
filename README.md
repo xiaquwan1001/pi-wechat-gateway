@@ -26,8 +26,30 @@
    ~/.pi/agent/mailbox/inbox/<pid>/*.json  →  pi-mailbox 扩展  →  该会话上下文
                         │（目标会话离线）
                         ▼
-              ~/.pi/wechat/pending/<slug>.json → 上线后由 drainPending 投递
+              ~/.pi/wechat/pending/<ts>-<seq>-<rand>.json → 上线后由 drainPending 补投
 ```
+
+## 入站消息在会话里长什么样
+
+前缀只有 `【微信】`（落点会话本身就是按 slug 路由出来的，正文里再带 slug 是噪音）；
+**积压补投的消息自报年龄**，不会伪装成「刚说的」：
+
+| 情况 | 投进会话的文本 |
+|---|---|
+| 正常（≤10 分钟） | `【微信】跑一下测试` |
+| 会话离线 / 网关停机后补投（>10 分钟） | `【微信·积压 3 小时（12-04 09:00 发出）→ 先确认是否仍要执行】跑一下测试` |
+
+- 年龄优先用消息自带的 `create_time_ms`（网关重启后 `getUpdates` 补回的历史消息靠它认年龄），
+  不可信（缺失/未来/超过 14 天）才退回「收到时刻」；
+- pending 里存**原始正文 + 发送时刻**，补投那一刻重算年龄：压一晚的消息一定带「积压」标记；
+- 一条一个文件（旧版按 `<slug>.json` 存，同一会话离线期间的第二条会静默顶掉第一条）；
+- 落在信箱里的消息带 `expiresAt`（默认 12h）：进程被杀后残留的旧消息不会被 pid 复用的新会话当「刚收到」，
+  pi-mailbox 见过期就扣下并写 `~/.pi/agent/mailbox/logs/expired.log`。
+
+环境变量：`PI_WECHAT_STALE_AFTER_MS`（积压判定阈值，默认 600000）、
+`PI_WECHAT_INBOX_TTL_MS`（信箱有效期，默认 12h，`0` = 不过期）、
+`PI_WECHAT_THROTTLE_MS`（出站间隔，默认 1500）、`PI_WECHAT_POLL_TIMEOUT_MS`（长轮询超时，默认 35000）、
+`PI_WECHAT_REPLY_TTL_MS`（「最近提问」路由有效期，默认 30min）。
 
 ## 出站消息格式
 
@@ -84,6 +106,8 @@ pi-wechat-gateway install | uninstall
   Ctrl-C 只退出本命令，配对子进程会自己超时（480s）。
 - **`logout` 写墓碑 `~/.pi/wechat/credentials.cleared`**：否则 `loadConfig` 会退回去读旧插件那份
   （可能已解绑），表现是「清了却还在轮询 / 一直 `-2`」。重配成功（`login-worker` 写新凭据）自动删墓碑。
+- **`start`/`restart` 先 `systemctl --user reset-failed`**：短时间内反复重启会触发 systemd 启动限流，
+  单元停在 `failed`，后续 `start` 只会打一行提示（网关静默停着，微信那边就是没反应）。
 - 退出码：`0` 成功 / `2` 用法错误或需要 `--yes` / `3` 无凭据 / `4` systemd 单元未安装或不可用 / `1` 操作失败。
 - 单测里 **`PI_WECHAT_SYSTEMD=off`**：systemd user manager 是按用户的，不受 `HOME` 隔离，测试真调
   `systemctl` 会停掉生产网关（2026-12-04 被 `ops.test` 的 clear 用例实锤过一次）。
@@ -108,6 +132,25 @@ pi-wechat-gateway install | uninstall
 旧插件的 `~/.pi/agent/wechat-assistant/credentials.json`。网关**只读**凭据，不要把凭据写进仓库或记忆（硬规则 2）。
 
 ## 已踩的坑（改代码前先看）
+
+### 2026-12-05：积压消息被当「刚收到」投给同目录新会话
+
+- 现象：会话重启/新开一个同 cwd 的会话后，几小时前甚至前一天的微信指令直接进上下文，
+  模型照旧执行（「跑一下测试」是昨天的），人看不出这条是旧的。
+- 根因三处叠加：入站只带 `【微信·<slug>】` 没有时间；pending 按 `<slug>.json` 存，离线期间的
+  第二条会顶掉第一条（旧消息甚至可能不是用户最后说的那句）；残留信箱文件过期也照投。
+- 修复：`create_time_ms` → 年龄 → 超 10 分钟标「积压 + 发送时刻 + 先确认」；pending 改一条一文件、
+  存原始正文、补投时重算年龄；信箱消息带 `expiresAt` 由 pi-mailbox 拦住过期件。
+
+### 2026-12-05：`Number("") === 0` → 三个环境变量默认值全变成 0
+
+- 现象：`loadConfig()` 在**没设任何变量**时给出 `throttleMs=0`、`pollTimeoutMs=0`、`requireReplyTtlMs=0`。
+- 影响：出站节流失效；长轮询没有客户端超时（连接挂了只能靠服务端）；最要命的是
+  `requireReplyTtlMs=0` 让 `pendingFresh` 恒为 null —— **不引用、不带 `@slug` 的回复永远落 hub**，
+  看起来就像「回了没反应」。
+- 根因：`Number(process.env[name] ?? "")` 对空串给 0，`0` 又是合法值，于是把「没设」当「设成 0」。
+- 修复：空串/未设 → 用默认值；显式 `0` 仍然生效（`PI_WECHAT_INBOX_TTL_MS=0` = 不过期）。
+  回归门禁 `test/config.test.mjs` 三条（默认值 / 覆盖 / 空串与非法值）。
 
 ### 2026-12-04：命令行入口是符号链接 → 「是否被直接执行」判断必须 realpath
 
