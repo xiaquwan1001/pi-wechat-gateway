@@ -7,9 +7,8 @@
  *   pi-wechat-gateway stop
  *   pi-wechat-gateway restart [--wait=20]
  *   pi-wechat-gateway install | uninstall        # 装/卸 systemd 单元与命令行入口
- *   pi-wechat-gateway credentials                # 凭据现状（来源/是否被清除）
- *   pi-wechat-gateway credentials refresh [--wait]  # 停网关 → 扫码重配 →（成功后）拉起网关
- *   pi-wechat-gateway credentials clear [--yes]  # 停网关 + 删凭据 + 写墓碑
+ *   pi-wechat-gateway login [--no-wait]          # 扫码配对（二维码 + 链接）
+ *   pi-wechat-gateway logout [--yes]             # 停网关 + 删凭据 + 写墓碑
  *   pi-wechat-gateway send <slug> <text…> [--priority=digest|now|urgent] [--reply]
  *   pi-wechat-gateway drain-once                 # 只跑一轮发送（不起长轮询）
  *   pi-wechat-gateway login | login-status | login-code <数字>   # 底层配对原语
@@ -27,6 +26,7 @@ import { listPresence } from "./mailbox.ts";
 import { readLogin, sendVerifyCode, startLogin } from "./login.ts";
 import { drainOutbox, realDeps, runGateway, type GatewayDeps } from "./gateway.ts";
 import { priorityOf } from "./router.ts";
+import { renderQr } from "./qr.ts";
 import {
 	UNIT,
 	clearCredentials,
@@ -63,12 +63,11 @@ const HELP = `用法：
   pi-wechat-gateway stop
   pi-wechat-gateway restart [--wait=20]
   pi-wechat-gateway install | uninstall        systemd 单元 + 命令行入口
-  pi-wechat-gateway credentials                凭据现状
-  pi-wechat-gateway credentials refresh [--wait]   停网关 → 扫码重配 →（成功后）拉起
-  pi-wechat-gateway credentials clear [--yes]  停网关 + 删凭据（写墓碑，挡住旧插件凭据）
+  pi-wechat-gateway login [--no-wait]         扫码配对（停网关 → 二维码+链接 → 成功后拉起）
+  pi-wechat-gateway logout [--yes]            停网关 + 删凭据（写墓碑，挡住旧插件凭据）
   pi-wechat-gateway send <slug> <text…> [--priority=digest|now|urgent] [--reply]
   pi-wechat-gateway drain-once                 只跑一轮发送
-  pi-wechat-gateway login | login-status | login-code <数字>
+  pi-wechat-gateway login-status | login-code <数字>   配对过程中的状态/验证码
   pi-wechat-gateway run                        前台跑（systemd ExecStart）`;
 
 function tail(file: string, lines = 25): string {
@@ -154,7 +153,7 @@ function install(): number {
 	}
 	console.log(`命令行：${link}`);
 	console.log(`系统单元：${dest}（enabled）`);
-	console.log("下一步：pi-wechat-gateway credentials refresh   # 没配对过就先扫码");
+	console.log("下一步：pi-wechat-gateway login   # 没配对过就先扫码");
 	console.log("        pi-wechat-gateway start");
 	return 0;
 }
@@ -165,28 +164,23 @@ function uninstall(): number {
 	fs.rmSync(unitPath(), { force: true });
 	systemctl("daemon-reload", undefined, false);
 	fs.rmSync(path.join(os.homedir(), ".local", "bin", "pi-wechat-gateway"), { force: true });
-	console.log("已卸载单元与命令行入口（凭据/状态保留在 ~/.pi/wechat，需要彻底清掉用 credentials clear）。");
+	console.log("已卸载单元与命令行入口（凭据/状态保留在 ~/.pi/wechat，需要彻底清掉用 logout）。");
 	return 0;
 }
 
-function credentialsStatus(cfg: ReturnType<typeof loadConfig>): number {
+/** 给人看的凭据一览（status 是 JSON；这一行在 login/logout/run 的报错里都要用）。 */
+function credentialLine(cfg: ReturnType<typeof loadConfig>): string {
 	const cleared = readClearedMarker(cfg.stateDir);
-	const legacy = path.join(os.homedir(), ".pi", "agent", "wechat-assistant", "credentials.json");
-	const source = cfg.token ? cfg.credentialsFile : "无";
-	console.log(`凭据文件：${cfg.credentialsFile}`);
-	console.log(`来源：${source}`);
-	console.log(`用户：${cfg.userId || "(空)"}  接口：${cfg.baseUrl}`);
-	if (cleared) console.log(`曾被清除：${cleared.at ?? "?"}（跑 credentials refresh 重新配对）`);
-	if (!cfg.token) console.log("重新配对：pi-wechat-gateway credentials refresh --wait");
-	if (!cfg.token && fs.existsSync(legacy)) console.log(`注意：旧插件凭据仍存在但不会被使用：${legacy}`);
-	return cfg.token ? 0 : 3;
+	const src = cfg.token ? cfg.credentialsFile : "无凭据";
+	const extra = cleared ? `（${cleared.at ?? "?"} 被 logout 清除）` : "";
+	return `凭据：${src}${extra}`;
 }
 
 function parseWait(rest: string[]): { wait: boolean; timeoutMs: number } {
 	return { wait: hasFlag(rest, "wait"), timeoutMs: flagNum(rest, "wait", 480) };
 }
 
-async function refreshCredentials(cfg: ReturnType<typeof loadConfig>, rest: string[]): Promise<number> {
+async function loginCommand(cfg: ReturnType<typeof loadConfig>, rest: string[]): Promise<number> {
 	const p = gwPaths(cfg.stateDir);
 	const wasActive = unitInstalled() && unitActive();
 	if (wasActive) {
@@ -197,26 +191,31 @@ async function refreshCredentials(cfg: ReturnType<typeof loadConfig>, rest: stri
 		}
 		console.log("已停网关（配对期间绝不能有两个长轮询）。");
 	}
+	if (cfg.token) console.log(`当前凭据：${cfg.userId}（重新配对会覆盖它）`);
 	removeClearedMarker(cfg.stateDir);
 	fs.rmSync(path.join(cfg.stateDir, "login.json"), { force: true });
 	const { fifo } = startLogin(cfg.stateDir);
 	const read = () => readLogin(cfg.stateDir) as LoginStage | null;
-	const first = await waitForLogin(read, { timeoutMs: 6000, intervalMs: 500 });
+	const first = await waitForLogin(read, { timeoutMs: 8000, intervalMs: 500 });
 	const login = first.login;
 	if (login?.url) {
-		console.log(`\n扫码配对链接：${login.url}\n`);
+		const qr = await renderQr(login.url);
+		console.log("\n用手机微信扫码（或把链接发到手机打开）：\n");
+		if (qr) console.log(qr.replace(/\n+$/, "\n"));
+		console.log(`链接：${login.url}`);
+		if (login.message) console.log(`说明：${String(login.message).trim()}`);
 	} else {
-		console.log("配对进程已启动（正在申请二维码）…");
+		console.log("配对进程已启动（还在申请二维码）…");
 	}
-	console.log(`FIFO：${fifo}`);
-	console.log("手机微信若要求输入数字：pi-wechat-gateway login-code <数字>");
-	console.log(`配对日志：${path.join(cfg.stateDir, "login.log")}\n`);
+	console.log(`\n手机微信若要求输入数字：pi-wechat-gateway login-code <数字>`);
+	console.log(`配对日志：${path.join(cfg.stateDir, "login.log")}`);
 
-	const { wait, timeoutMs } = parseWait(rest);
+	const { wait, timeoutMs } = rest.includes("--no-wait") ? { wait: false, timeoutMs: 0 } : { wait: true, timeoutMs: flagNum(rest, "wait", 480) };
 	if (!wait) {
-		console.log("扫码完成后再跑：pi-wechat-gateway start");
+		console.log("\n扫码完成后跑：pi-wechat-gateway start");
 		return 0;
 	}
+	console.log("\n等待扫码…（Ctrl-C 退出，配对进程会自己超时）\n");
 	const outcome = await waitForLogin(read, { timeoutMs, intervalMs: 1500 });
 	if (outcome.state === "connected") {
 		console.log(`配对成功：accountId=${outcome.login?.accountId ?? "?"}`);
@@ -235,7 +234,7 @@ async function refreshCredentials(cfg: ReturnType<typeof loadConfig>, rest: stri
 		return 0;
 	}
 	if (outcome.state === "timeout") {
-		console.error(`等扫码超时（${timeoutMs / 1000}s）。重新来：pi-wechat-gateway credentials refresh --wait`);
+		console.error(`等扫码超时（${timeoutMs / 1000}s）。重新来：pi-wechat-gateway login`);
 	} else {
 		console.error(`配对失败：${outcome.login?.stage ?? "?"} ${outcome.login?.message ?? ""}`);
 	}
@@ -245,7 +244,7 @@ async function refreshCredentials(cfg: ReturnType<typeof loadConfig>, rest: stri
 	return 1;
 }
 
-async function clearCredentialsCmd(cfg: ReturnType<typeof loadConfig>, rest: string[]): Promise<number> {
+async function logoutCommand(cfg: ReturnType<typeof loadConfig>, rest: string[]): Promise<number> {
 	const yes = hasFlag(rest, "yes") || hasFlag(rest, "y");
 	if (!yes) {
 		if (!process.stdin.isTTY) {
@@ -270,11 +269,13 @@ async function clearCredentialsCmd(cfg: ReturnType<typeof loadConfig>, rest: str
 		}
 		console.log("已停网关。");
 	}
+	const hadOwn = fs.existsSync(path.join(cfg.stateDir, "credentials.json"));
 	const res = clearCredentials(cfg.stateDir);
-	console.log(`已删除：${res.removed.length ? res.removed.join("、") : "（无文件，只有旧凭据？）"}`);
+	if (res.removed.length) console.log(`已删除：${res.removed.join("、")}`);
+	if (!hadOwn) console.log("状态目录里本来没有凭据文件（当前生效的是旧插件那份，已被墓碑挡住，不会再用）。");
 	console.log(`墓碑：${res.marker}`);
 	console.log(`旧插件凭据仍在原处但已被墓碑挡住：${path.join(os.homedir(), ".pi", "agent", "wechat-assistant", "credentials.json")}`);
-	console.log("重新配对：pi-wechat-gateway credentials refresh --wait");
+	console.log("重新配对：pi-wechat-gateway login");
 	return 0;
 }
 
@@ -312,15 +313,8 @@ async function main(): Promise<number> {
 	if (cmd === "install") return install();
 	if (cmd === "uninstall") return uninstall();
 
-	if (cmd === "credentials") {
-		const sub = rest[0];
-		if (!sub) return credentialsStatus(cfg);
-		if (sub === "clear") return await clearCredentialsCmd(cfg, rest.slice(1));
-		if (sub === "refresh") return refreshCredentials(cfg, rest.slice(1));
-		if (sub === "check") return credentialsStatus(cfg);
-		console.error(`未知子命令：credentials ${sub}（无参数=现状 | refresh | clear）`);
-		return 2;
-	}
+	if (cmd === "login") return await loginCommand(cfg, rest);
+	if (cmd === "logout") return await logoutCommand(cfg, rest);
 
 	if (cmd === "send") {
 		const slug = rest[0];
@@ -352,12 +346,6 @@ async function main(): Promise<number> {
 		return 0;
 	}
 
-	if (cmd === "login") {
-		const { pid, fifo } = startLogin(cfg.stateDir);
-		console.log(JSON.stringify({ started: true, pid, fifo, loginJson: path.join(cfg.stateDir, "login.json"), log: path.join(cfg.stateDir, "login.log") }));
-		return 0;
-	}
-
 	if (cmd === "login-status") {
 		console.log(JSON.stringify(readLogin(cfg.stateDir), null, 2));
 		return 0;
@@ -374,7 +362,11 @@ async function main(): Promise<number> {
 		return 0;
 	}
 
-	if (cmd === "check-credentials") return credentialsStatus(cfg);
+	if (cmd === "check-credentials") {
+		console.log(credentialLine(cfg));
+		if (!cfg.token) console.log("下一步：pi-wechat-gateway login");
+		return cfg.token ? 0 : 3;
+	}
 
 	if (cmd === "help" || cmd === "--help" || cmd === "-h") {
 		console.log(HELP);
@@ -382,12 +374,12 @@ async function main(): Promise<number> {
 	}
 
 	if (cmd !== "run") {
-		console.error(`未知子命令：${cmd}（start|stop|restart|status|install|uninstall|credentials|send|drain-once|run）`);
+		console.error(`未知子命令：${cmd}（start|stop|restart|status|install|uninstall|login|logout|send|drain-once|run）`);
 		return 2;
 	}
 
 	if (!cfg.token || !cfg.userId) {
-		console.error(`没有可用凭据（${cfg.credentialsFile}）。先跑：pi-wechat-gateway credentials refresh --wait`);
+		console.error(`没有可用凭据（${cfg.credentialsFile}）。先跑：pi-wechat-gateway login`);
 		return 3;
 	}
 	ensureDirs({ outbox: p.outbox, working: p.working, sent: p.sent, failed: p.failed, pending: p.pending });

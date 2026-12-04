@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { clearCredentials, heartbeatFresh, readClearedMarker, systemctl, waitForLogin, waitHealthy } from "../src/ops.ts";
+import { renderQr } from "../src/qr.ts";
 import { loadConfig } from "../src/config.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -109,7 +110,13 @@ test("waitHealthy：心跳超过 90 秒即判不新鲜，不拿旧心跳当活",
 	rmSync(dir, { recursive: true, force: true });
 });
 
-test("CLI status/credentials：干净状态要报「无凭据」并给 refresh 指引（不崩）", async () => {
+test("login 的二维码：能把配对链接画成可直接扫的终端块字符", async () => {
+	const qr = await renderQr("https://liteapp.weixin.qq.com/q/abc?qrcode=deadbeef");
+	assert.ok(qr && qr.length > 50, "二维码应为非空块字符画");
+	assert.match(qr, /[▀▄█]/, "必须是终端可扫的块字符（否则只是文本）");
+});
+
+test("CLI status：干净状态要报「无凭据」并给 login 指引（不崩）", async () => {
 	const root = tmp("cli");
 	const state = join(root, "state");
 	const env = { ...process.env, PI_WECHAT_STATE: state, HOME: root, PI_WECHAT_SYSTEMD: "off" };
@@ -127,19 +134,19 @@ test("CLI status/credentials：干净状态要报「无凭据」并给 refresh �
 	assert.equal(parsed.service.unit, "pi-wechat-gateway.service");
 	assert.equal(typeof parsed.heartbeatFresh, "boolean");
 
-	const creds = await run(["credentials"]);
+	const creds = await run(["check-credentials"]);
 	assert.equal(creds.code, 3, "无凭据退出码 3，便于脚本判断");
-	assert.match(creds.stdout, /credentials refresh/);
+	assert.match(creds.stdout, /pi-wechat-gateway login/);
 
 	const unknown = await run(["nope"]);
 	assert.equal(unknown.code, 2);
 	assert.match(unknown.stderr, /未知子命令/);
 
-	const clearNoYes = await run(["credentials", "clear"]);
+	const clearNoYes = await run(["logout"]);
 	assert.equal(clearNoYes.code, 2, "非交互终端必须拒绝删除");
 	assert.match(clearNoYes.stderr, /--yes/);
 
-	const cleared = await run(["credentials", "clear", "--yes"]);
+	const cleared = await run(["logout", "--yes"]);
 	assert.equal(cleared.code, 0, cleared.stderr);
 	assert.equal(existsSync(join(state, "credentials.cleared")), true);
 	const after = JSON.parse((await run(["status"])).stdout);

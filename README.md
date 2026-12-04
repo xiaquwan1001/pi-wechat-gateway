@@ -57,69 +57,55 @@ pi-wechat-gateway status                     # 服务/心跳/队列/凭据/在�
 pi-wechat-gateway start [--wait=20]          # 启动并等心跳变新鲜（旧心跳不算，见下）
 pi-wechat-gateway stop
 pi-wechat-gateway restart [--wait=20]
-pi-wechat-gateway credentials                # 凭据来源 / 是否被清除（无凭据退出码 3）
-pi-wechat-gateway credentials refresh [--wait]   # 停网关 → 扫码重配 →（--wait 成功后）拉起网关
-pi-wechat-gateway credentials clear [--yes]  # 停网关 + 删凭据与游标 + 写墓碑
+pi-wechat-gateway login [--no-wait]          # 扫码配对：停网关 → 二维码 + 链接 → 成功后自动拉起
+pi-wechat-gateway logout [--yes]             # 停网关 + 删凭据与游标 + 写墓碑
 pi-wechat-gateway send <slug> <text…> [--priority=digest|now|urgent] [--reply]
 pi-wechat-gateway drain-once                 # 只跑一轮发送（排查发送失败用）
-pi-wechat-gateway login | login-status | login-code <数字>   # 底层配对原语（refresh 内部就用它们）
+pi-wechat-gateway login-status | login-code <数字>   # 配对过程中的状态/验证码
 pi-wechat-gateway run                        # 前台跑（systemd ExecStart）
 pi-wechat-gateway install | uninstall
+```
+
+`login` 的输出形如（二维码是终端块字符，`qrcode-terminal` 渲染，手机直接扫）：
+
+```
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+█ ▄▄▄▄▄ █▄▄██████▄ █▄▀█▄  ▀▄█▀█ ▄▄▄▄▄ █
+...
+链接：https://liteapp.weixin.qq.com/q/…?qrcode=…&bot_type=3
+手机微信若要求输入数字：pi-wechat-gateway login-code <数字>
 ```
 
 语义与坑：
 
 - **`start`/`restart` 的 `--wait` 认「启动之后的新心跳」**：重启瞬间磁盘上还躺着上个进程 30 秒前的心跳，
   只判「新鲜」会假绿（已踩）。
-- **`credentials clear` 写墓碑 `~/.pi/wechat/credentials.cleared`**：否则 `loadConfig` 会退回去读旧插件那份
+- **`login` 先停网关**（配对期间不能有两个长轮询），成功后自动 `start`；`--no-wait` 只出二维码就返回。
+  Ctrl-C 只退出本命令，配对子进程会自己超时（480s）。
+- **`logout` 写墓碑 `~/.pi/wechat/credentials.cleared`**：否则 `loadConfig` 会退回去读旧插件那份
   （可能已解绑），表现是「清了却还在轮询 / 一直 `-2`」。重配成功（`login-worker` 写新凭据）自动删墓碑。
-- **`clear` 会先停网关**：长轮询是单实例的，凭据没了却还在轮询只会制造噪音。
 - 退出码：`0` 成功 / `2` 用法错误或需要 `--yes` / `3` 无凭据 / `4` systemd 单元未安装或不可用 / `1` 操作失败。
 - 单测里 **`PI_WECHAT_SYSTEMD=off`**：systemd user manager 是按用户的，不受 `HOME` 隔离，测试真调
   `systemctl` 会停掉生产网关（2026-12-04 被 `ops.test` 的 clear 用例实锤过一次）。
 
-**扫码配对（推荐，2026-12-04 起用这条）**：
-
-```bash
-pi-wechat-gateway credentials refresh --wait   # 出二维码链接，扫码成功后自动拉起网关
-pi-wechat-gateway login-status                 # {"stage":"qr|connected|failed", ...}
-pi-wechat-gateway login-code 123456            # 手机微信要求输入数字时用
-```
-
-配对进程与 CLI 之间只通过 `~/.pi/wechat/login.{json,log,fifo}` 交换（官方流程会读 stdin，所以跑在独立子进程里，
-stdin 接 FIFO）。成功后写 `~/.pi/wechat/credentials.json`（0600）并作废旧游标。
-网关**优先**读这份凭据；旧插件的 `~/.pi/agent/wechat-assistant/credentials.json` 只在没有新凭据且**没有墓碑**时兜底。
-
-> 历史教训：iLink 的 `sendmessage` 需要会话 `context_token`，旧插件那份停在 2026-11-12，
-> 于是它后期一直回 `ret=-2 prepare failed`，失败被吞进 outbox 没人发现。重新配对后即恢复。
-
-## 切到网关（P2b，尚未执行）
+## 首次落地 / 切流（一次性，已完成 2026-12-04）
 
 前置：**同一账号绝不能同时跑两个长轮询**（游标会互相踩，消息会丢）。
 
-1. 在会用微信的会话里 `/wechat stop`，并确认没有桥在跑：`ls ~/.pi/agent/wechat-assistant/session.lock` 不存在；
+1. 旧插件侧 `/wechat stop`，确认没有桥在跑：`ls ~/.pi/agent/wechat-assistant/session.lock` 不存在；
 2. 从 `~/.pi/agent/settings.json` 的 `packages` 移除 `npm:pi-wechat-assistant-plus`（它会把上游一起带进来）；
-3. `systemctl --user enable --now pi-wechat-gateway`；
-4. 验证：`node src/main.ts status` 心跳里的 `pollOkAt` 在 1 分钟内；给自己发一条消息看 `gateway.log` 的 `inbound`；
-5. 回滚：`systemctl --user disable --now pi-wechat-gateway`，再把旧插件装回 settings、`/wechat start`。
+3. `pi-wechat-gateway install && pi-wechat-gateway login`（首次要扫码）；
+4. 验证：`pi-wechat-gateway status` 里 `heartbeatFresh=true`；自己发一条消息看 `gateway.log` 的 `inbound`；
+5. 回滚：`pi-wechat-gateway uninstall`，再把旧插件装回 settings、`/wechat start`。
 
-**扫码配对（推荐，2026-12-04 起用这条）**：
-
-```bash
-pi-wechat-gateway login          # 生成二维码链接，后台等待扫描
-pi-wechat-gateway login-status   # {"stage":"qr|connected|failed", ...}
-pi-wechat-gateway login-code 123456   # 手机微信要求输入数字时用
-```
-
-配对进程与 CLI 之间只通过 `~/.pi/wechat/login.{json,log,fifo}` 交换（官方流程会读 stdin，所以跑在独立子进程里，
-stdin 接 FIFO）。成功后写 `~/.pi/wechat/credentials.json`（0600）并作废旧游标。
-网关**优先**读这份凭据；旧插件的 `~/.pi/agent/wechat-assistant/credentials.json` 只在没有新凭据时兜底。
+**配对机制**：官方流程会读 stdin，所以配对跑在独立子进程里，stdin 接 `~/.pi/wechat/login.fifo`；
+与 CLI 只通过 `login.{json,log,fifo}` 交换。成功后写 `~/.pi/wechat/credentials.json`（0600）并作废旧游标。
 
 > 历史教训：iLink 的 `sendmessage` 需要会话 `context_token`，旧插件那份停在 2026-11-12，
 > 于是它后期一直回 `ret=-2 prepare failed`，失败被吞进 outbox 没人发现。重新配对后即恢复。
 
-凭据：默认读旧的 `~/.pi/agent/wechat-assistant/credentials.json`（`PI_WECHAT_CREDENTIALS` 可改）。
-网关**只读**凭据；要重新扫码时另做（官方 `auth/login-qr.js`），不要把凭据写进仓库或记忆（硬规则 2）。
+凭据优先级：`~/.pi/wechat/credentials.json`（`PI_WECHAT_CREDENTIALS` 可改）→ 没有且**没有墓碑**时退回
+旧插件的 `~/.pi/agent/wechat-assistant/credentials.json`。网关**只读**凭据，不要把凭据写进仓库或记忆（硬规则 2）。
 
 ## 已踩的坑（改代码前先看）
 
@@ -145,7 +131,7 @@ stdin 接 FIFO）。成功后写 `~/.pi/wechat/credentials.json`（0600）并作
 
 ## 还没做（明确边界）
 
-- ~~扫码登录子命令~~ 已有（`credentials refresh` / `login` / `login-code`）；
+- ~~扫码登录子命令~~ 已有（`login` / `login-status` / `login-code`）；
 - 图片/文件入站（出站媒体走官方 `send.js`，但本条链路目前只处理文本）；
 - hub 会话（无主消息落到 `hub` slug，等 P2b 建一个专属会话）；
 - 多账号（一个账号足够覆盖「单通道多会话」的需求）。

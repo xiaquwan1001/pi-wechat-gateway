@@ -2,19 +2,34 @@
   "name": "pi-wechat-gateway",
   "version": "0.1.0",
   "description": "One WeChat channel, many Pi sessions: an out-of-process iLink gateway that fans notifications in, routes replies back by quote/prefix, and keeps every session free of the single-bridge lock.",
-  "keywords": ["pi", "wechat", "ilink", "gateway", "notifications"],
+  "keywords": [
+    "pi",
+    "wechat",
+    "ilink",
+    "gateway",
+    "notifications"
+  ],
   "type": "module",
   "license": "MIT",
   "author": "Qianhui Xu",
-  "engines": { "node": ">=22.19.0" },
-  "bin": { "pi-wechat-gateway": "./src/main.ts" },
-  "files": ["src", "systemd", "README.md"],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "bin": {
+    "pi-wechat-gateway": "./src/main.ts"
+  },
+  "files": [
+    "src",
+    "systemd",
+    "README.md"
+  ],
   "scripts": {
     "test": "node --test 'test/*.test.mjs'",
     "check": "node --check src/main.ts 2>/dev/null || node --input-type=module -e \"await import('./src/router.ts'); await import('./src/queue.ts'); console.log('ok')\"",
     "validate": "npm run test && npm run check"
   },
   "dependencies": {
-    "@tencent-weixin/openclaw-weixin": "^2.4.10"
+    "@tencent-weixin/openclaw-weixin": "^2.4.10",
+    "qrcode-terminal": "0.12.0"
   }
 }
