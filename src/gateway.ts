@@ -13,6 +13,7 @@ import path from "node:path";
 import type { GatewayConfig } from "./config.ts";
 import { gwPaths } from "./config.ts";
 import { ensureDirs, listOutbox, claim, finish, readItem, type OutboxItem } from "./queue.ts";
+import { importContextTokens, importCursor, type LegacyCursor, type LegacyTokens } from "./migrate.ts";
 import { deliverInbox, drainPending, findPidForSlug, writePending } from "./mailbox.ts";
 import { formatOutbound, mergeDigest, priorityOf, routeInbound, shouldSend, type Priority } from "./router.ts";
 
@@ -71,6 +72,22 @@ export function quoteOf(msg: WeixinMsg): string | null {
 
 // ---------------------------------------------------------------- 状态持久化
 
+/** 首次启动（网关自己的 state 为空）时，从旧插件平移游标与 context token，避免重放/首条发不出去。 */
+function loadLegacyState(): { syncBuf: string; contextTokens: Record<string, string> } {
+	const legacyDir = process.env.PI_WECHAT_LEGACY_DIR?.trim() || path.join(process.env.HOME ?? "", ".pi", "agent", "wechat-assistant");
+	const read = <T>(name: string): T | null => {
+		try {
+			return JSON.parse(fs.readFileSync(path.join(legacyDir, name), "utf8")) as T;
+		} catch {
+			return null;
+		}
+	};
+	return {
+		syncBuf: importCursor(read<LegacyCursor>("cursor.json")),
+		contextTokens: importContextTokens(read<LegacyTokens>("context-tokens.json")),
+	};
+}
+
 function loadState(p: ReturnType<typeof gwPaths>): GatewayState {
 	const read = <T>(file: string): T | null => {
 		try {
@@ -82,9 +99,10 @@ function loadState(p: ReturnType<typeof gwPaths>): GatewayState {
 	const sync = read<{ buf?: string }>(p.sync);
 	const ctx = read<Record<string, string>>(p.context);
 	const pending = read<{ slug?: string; at?: number }>(path.join(path.dirname(p.sync), "pending-reply.json"));
+	const legacy = sync === null && ctx === null ? loadLegacyState() : { syncBuf: "", contextTokens: {} };
 	return {
-		syncBuf: sync?.buf ?? "",
-		contextTokens: ctx ?? {},
+		syncBuf: sync?.buf ?? legacy.syncBuf,
+		contextTokens: ctx ?? legacy.contextTokens,
 		pending: pending?.slug && typeof pending.at === "number" ? { slug: pending.slug, at: pending.at } : undefined,
 	};
 }

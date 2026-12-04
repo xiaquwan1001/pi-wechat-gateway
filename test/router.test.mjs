@@ -72,3 +72,11 @@ test("slugFor 与 pi-nightly 同口径（跨包契约）", async () => {
 		// 没有 night 插件时跳过（不是失败）
 	}
 });
+
+test("旧插件状态平移：游标与 context token", async () => {
+	const { importCursor, importContextTokens } = await import("../src/migrate.ts");
+	assert.equal(importCursor({ cursor: "abc" }), "abc");
+	assert.equal(importCursor(null), "");
+	assert.deepEqual(importContextTokens({ tokens: { u1: "t1", u2: "  " } }), { u1: "t1" });
+	assert.deepEqual(importContextTokens(null), {});
+});

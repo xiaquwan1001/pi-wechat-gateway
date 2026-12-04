@@ -66,6 +66,21 @@ npm test                           # 16 项：路由/免打扰/合并/重试/pen
 凭据：默认读旧的 `~/.pi/agent/wechat-assistant/credentials.json`（`PI_WECHAT_CREDENTIALS` 可改）。
 网关**只读**凭据；要重新扫码时另做（官方 `auth/login-qr.js`），不要把凭据写进仓库或记忆（硬规则 2）。
 
+## 已踩的坑（改代码前先看）
+
+### 2026-12-04：`node -e "await import('./src/main.ts')"` 起了一次真网关，空转长轮询 37 分钟
+
+- **现象**：写 `main.ts` 后用 import 自检「模块能不能加载」，命令不返回，直到 37 分钟后被超时杀掉。
+- **根因**：`main.ts` 顶层直接 `main()`，没有「是否被直接执行」守卫；import 等于执行，于是用真实凭据
+  拉起了 `getUpdates` 长轮询。
+- **影响核查**（三条都要看，缺一条就不能下结论）：
+  `sync.json` 的 `buf` 为空（游标没推进）、`gateway.log` 无 `inbound`、`sent/` 为空，且无残留进程
+  ⇒ 没有消费任何消息，也没有发出任何消息。
+- **修复**：`process.argv[1]` 解析后与 `fileURLToPath(import.meta.url)` 相等才执行；并加
+  `test/main-import.test.mjs` 作为回归门禁（import 必须秒退、不得写心跳/状态）。
+- **规矩**：任何**有副作用入口**（长轮询、定时器、写状态、连设备）的文件，自检只能
+  `node --check`/`tsc --noEmit` 或带 `--dry-run`，**不要用 import 自检**；确实要 import，先加执行守卫。
+
 ## 还没做（明确边界）
 
 - 扫码登录子命令（当前复用旧凭据；失效时日志会写 `session-expired` 并退出，不会空转）；
