@@ -17,12 +17,20 @@ export type GatewayConfig = {
 	throttleMs: number;
 	pollTimeoutMs: number;
 	requireReplyTtlMs: number;
+	/** 超过这个年龄的入站消息按「积压」标注（默认 10 分钟）。 */
+	staleAfterMs: number;
+	/** 落在信箱里的入站消息多久后失效（默认 12 小时；0 = 不过期）。 */
+	inboxTtlMs: number;
 	hubSlug: string;
 };
 
 const home = () => os.homedir();
 const envInt = (name: string, fallback: number): number => {
-	const n = Number(process.env[name] ?? "");
+	// 注意：`Number("") === 0`。旧写法把「没设这个变量」当成 0，于是 throttle/pollTimeout/
+	// requireReplyTtl 全部静默变成 0（节流失效、「最近提问」路由直接死掉），2026-12-05 实测才发现。
+	const raw = process.env[name];
+	if (raw == null || raw.trim() === "") return fallback;
+	const n = Number(raw);
 	return Number.isFinite(n) && n >= 0 ? n : fallback;
 };
 const envStr = (name: string, fallback: string): string => process.env[name]?.trim() || fallback;
@@ -78,6 +86,8 @@ export function loadConfig(): GatewayConfig {
 		throttleMs: envInt("PI_WECHAT_THROTTLE_MS", 1500),
 		pollTimeoutMs: envInt("PI_WECHAT_POLL_TIMEOUT_MS", 35_000),
 		requireReplyTtlMs: envInt("PI_WECHAT_REPLY_TTL_MS", 30 * 60_000),
+		staleAfterMs: envInt("PI_WECHAT_STALE_AFTER_MS", 10 * 60_000),
+		inboxTtlMs: envInt("PI_WECHAT_INBOX_TTL_MS", 12 * 60 * 60_000),
 		hubSlug: envStr("PI_WECHAT_HUB_SLUG", "hub"),
 	};
 }
