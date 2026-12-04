@@ -1,6 +1,6 @@
 {
 	"name": "pi-wechat-gateway",
-	"version": "0.2.0",
+	"version": "0.2.1",
 	"description": "One WeChat channel, many Pi sessions: an out-of-process iLink gateway that fans notifications in, routes replies back by quote/prefix, and keeps every session free of the single-bridge lock.",
 	"keywords": [
 		"pi",
@@ -16,7 +16,7 @@
 		"node": ">=22.19.0"
 	},
 	"bin": {
-		"pi-wechat-gateway": "./src/main.ts"
+		"pi-wechat-gateway": "src/main.ts"
 	},
 	"files": [
 		"src",
