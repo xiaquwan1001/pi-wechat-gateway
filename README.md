@@ -63,6 +63,10 @@ npm test                           # 16 项：路由/免打扰/合并/重试/pen
 4. 验证：`node src/main.ts status` 心跳里的 `pollOkAt` 在 1 分钟内；给自己发一条消息看 `gateway.log` 的 `inbound`；
 5. 回滚：`systemctl --user disable --now pi-wechat-gateway`，再把旧插件装回 settings、`/wechat start`。
 
+**首次使用必须先有一条入站消息**：iLink 的 `sendmessage` 需要会话 `context_token`，没有它一律回
+`ret=-2 prepare failed`（即使 `notifyStart` 成功、`getUpdates` 正常）。所以切流后请从微信给 bot 发一句话，
+网关拿到 token 之后出站才可用。旧插件里那份 token 是 2026-11-12 的，早已过期——这也是它后期「发不出去但没人知道」的原因。
+
 凭据：默认读旧的 `~/.pi/agent/wechat-assistant/credentials.json`（`PI_WECHAT_CREDENTIALS` 可改）。
 网关**只读**凭据；要重新扫码时另做（官方 `auth/login-qr.js`），不要把凭据写进仓库或记忆（硬规则 2）。
 
