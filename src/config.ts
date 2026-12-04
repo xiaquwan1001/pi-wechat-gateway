@@ -41,14 +41,22 @@ export function loadCredentials(file: string): Credentials {
 	const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
 	const token = String(raw.token ?? "").trim();
 	const userId = String(raw.userId ?? raw.user_id ?? "").trim();
-	if (!token || !userId) throw new Error(`凭据不完整（需要 token + userId）：${file}`);
+	// 不在这里抛：`login` 子命令本来就是在没有凭据时用的；只有真正要发/收的路径才校验
 	return { token, userId, baseUrl: raw.baseUrl ? String(raw.baseUrl) : undefined, accountId: raw.accountId ? String(raw.accountId) : undefined };
 }
 
 export function loadConfig(): GatewayConfig {
 	const stateDir = envStr("PI_WECHAT_STATE", path.join(home(), ".pi", "wechat"));
-	const credentialsFile = envStr("PI_WECHAT_CREDENTIALS", path.join(home(), ".pi", "agent", "wechat-assistant", "credentials.json"));
-	const creds = loadCredentials(credentialsFile);
+	// 优先用网关自己扫码得到的凭据；没有再退回旧插件那份（兼容/过渡）
+	const ownCreds = path.join(stateDir, "credentials.json");
+	const credentialsFile = envStr("PI_WECHAT_CREDENTIALS", fs.existsSync(ownCreds) ? ownCreds : path.join(home(), ".pi", "agent", "wechat-assistant", "credentials.json"));
+	const creds = ((): Credentials => {
+		try {
+			return loadCredentials(credentialsFile);
+		} catch {
+			return { token: "", userId: "" };
+		}
+	})();
 	const mailboxDir = envStr("PI_WECHAT_MAILBOX", path.join(home(), ".pi", "agent", "mailbox"));
 	return {
 		baseUrl: envStr("PI_WECHAT_BASE_URL", creds.baseUrl || "https://ilinkai.weixin.qq.com"),

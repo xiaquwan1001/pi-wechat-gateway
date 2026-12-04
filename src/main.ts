@@ -13,6 +13,7 @@ import path from "node:path";
 import { gwPaths, loadConfig } from "./config.ts";
 import { ensureDirs, listOutbox, writeOutbox } from "./queue.ts";
 import { listPresence } from "./mailbox.ts";
+import { readLogin, sendVerifyCode, startLogin } from "./login.ts";
 import { drainOutbox, realDeps, runGateway, type GatewayDeps } from "./gateway.ts";
 import { priorityOf } from "./router.ts";
 
@@ -32,11 +33,14 @@ async function main(): Promise<number> {
 
 	if (cmd === "status") {
 		const heartbeat = readJson(p.heartbeat);
+		const login = readLogin(cfg.stateDir);
 		const out = {
 			credentials: cfg.credentialsFile,
 			user: cfg.userId,
 			baseUrl: cfg.baseUrl,
 			stateDir: cfg.stateDir,
+			credentialSource: cfg.token ? cfg.credentialsFile : "(无凭据，先 login)",
+			login,
 			heartbeat,
 			outbox: listOutbox(p.outbox).length,
 			online: listPresence(cfg.presenceDir).map((x) => ({ pid: x.pid, cwd: x.cwd })),
@@ -76,6 +80,28 @@ async function main(): Promise<number> {
 		return 0;
 	}
 
+	if (cmd === "login") {
+		const { pid, fifo } = startLogin(cfg.stateDir);
+		console.log(JSON.stringify({ started: true, pid, fifo, loginJson: path.join(cfg.stateDir, "login.json"), log: path.join(cfg.stateDir, "login.log") }));
+		return 0;
+	}
+
+	if (cmd === "login-status") {
+		console.log(JSON.stringify(readLogin(cfg.stateDir), null, 2));
+		return 0;
+	}
+
+	if (cmd === "login-code") {
+		const code = rest[0] ?? "";
+		if (!/^\d{2,8}$/.test(code)) {
+			console.error("用法：pi-wechat-gateway login-code <手机微信显示的数字>");
+			return 2;
+		}
+		sendVerifyCode(cfg.stateDir, code);
+		console.log("验证码已交给配对进程");
+		return 0;
+	}
+
 	if (cmd === "check-credentials") {
 		console.log(`凭据可用：${cfg.credentialsFile}（用户 ${cfg.userId}，${cfg.baseUrl}）`);
 		return 0;
@@ -86,6 +112,10 @@ async function main(): Promise<number> {
 		return 2;
 	}
 
+	if (!cfg.token || !cfg.userId) {
+		console.error(`没有可用凭据（${cfg.credentialsFile}）。先跑：pi-wechat-gateway login`);
+		return 3;
+	}
 	ensureDirs({ outbox: p.outbox, working: p.working, sent: p.sent, failed: p.failed, pending: p.pending });
 	const controller = new AbortController();
 	const stop = () => controller.abort();
