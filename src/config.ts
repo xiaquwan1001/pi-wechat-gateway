@@ -1,0 +1,82 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+export type GatewayConfig = {
+	baseUrl: string;
+	token: string;
+	userId: string;
+	stateDir: string;
+	credentialsFile: string;
+	mailboxDir: string;
+	presenceDir: string;
+	quietFrom: number; // 分钟数（0-1439）
+	quietTo: number;
+	throttleMs: number;
+	pollTimeoutMs: number;
+	requireReplyTtlMs: number;
+	hubSlug: string;
+};
+
+const home = () => os.homedir();
+const envInt = (name: string, fallback: number): number => {
+	const n = Number(process.env[name] ?? "");
+	return Number.isFinite(n) && n >= 0 ? n : fallback;
+};
+const envStr = (name: string, fallback: string): string => process.env[name]?.trim() || fallback;
+
+/** "HH:MM" → 分钟；解析失败回退默认。 */
+export function parseClock(value: string, fallbackMin: number): number {
+	const m = /^(\d{1,2}):(\d{2})$/.exec(String(value ?? "").trim());
+	if (!m) return fallbackMin;
+	const h = Number(m[1]);
+	const min = Number(m[2]);
+	if (h > 23 || min > 59) return fallbackMin;
+	return h * 60 + min;
+}
+
+export type Credentials = { token: string; userId: string; baseUrl?: string; accountId?: string };
+
+export function loadCredentials(file: string): Credentials {
+	const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+	const token = String(raw.token ?? "").trim();
+	const userId = String(raw.userId ?? raw.user_id ?? "").trim();
+	if (!token || !userId) throw new Error(`凭据不完整（需要 token + userId）：${file}`);
+	return { token, userId, baseUrl: raw.baseUrl ? String(raw.baseUrl) : undefined, accountId: raw.accountId ? String(raw.accountId) : undefined };
+}
+
+export function loadConfig(): GatewayConfig {
+	const stateDir = envStr("PI_WECHAT_STATE", path.join(home(), ".pi", "wechat"));
+	const credentialsFile = envStr("PI_WECHAT_CREDENTIALS", path.join(home(), ".pi", "agent", "wechat-assistant", "credentials.json"));
+	const creds = loadCredentials(credentialsFile);
+	const mailboxDir = envStr("PI_WECHAT_MAILBOX", path.join(home(), ".pi", "agent", "mailbox"));
+	return {
+		baseUrl: envStr("PI_WECHAT_BASE_URL", creds.baseUrl || "https://ilinkai.weixin.qq.com"),
+		token: creds.token,
+		userId: creds.userId,
+		stateDir,
+		credentialsFile,
+		mailboxDir,
+		presenceDir: path.join(mailboxDir, "presence"),
+		quietFrom: parseClock(envStr("PI_WECHAT_QUIET_FROM", "23:40"), 23 * 60 + 40),
+		quietTo: parseClock(envStr("PI_WECHAT_QUIET_TO", "07:30"), 7 * 60 + 30),
+		throttleMs: envInt("PI_WECHAT_THROTTLE_MS", 1500),
+		pollTimeoutMs: envInt("PI_WECHAT_POLL_TIMEOUT_MS", 35_000),
+		requireReplyTtlMs: envInt("PI_WECHAT_REPLY_TTL_MS", 30 * 60_000),
+		hubSlug: envStr("PI_WECHAT_HUB_SLUG", "hub"),
+	};
+}
+
+export function gwPaths(stateDir: string) {
+	return {
+		outbox: path.join(stateDir, "outbox"),
+		working: path.join(stateDir, "working"),
+		sent: path.join(stateDir, "sent"),
+		failed: path.join(stateDir, "failed"),
+		pending: path.join(stateDir, "pending"),
+		sync: path.join(stateDir, "sync.json"),
+		context: path.join(stateDir, "context-tokens.json"),
+		heartbeat: path.join(stateDir, "heartbeat.json"),
+		log: path.join(stateDir, "gateway.log"),
+	};
+}
