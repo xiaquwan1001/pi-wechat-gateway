@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1 — 2026-12-05
+
+- **响亮失败**：`run` / `drain-once` 在第三方微信 SDK 的接口与锁定版本不匹配时**拒绝启动**——
+  stderr 列出缺的符号（`getUpdates` / `sendMessageWeixin` / `notifyStart` / `notifyStop`）与回锁定版本的命令，
+  退出码 **4**（此前是一边 `poll-failed` 退避一边静默收不到消息）。依赖由 `^2.4.10` 收紧为精确 `2.4.10`，
+  `npm run validate` 加一条 import 冒烟。
+
 ## 0.3.0 — 2026-12-05
 
 - **slug 口径与 pi-auto 统一**：`src/slug.ts` 从 `path.basename()` 改为「相对 $HOME 的路径，

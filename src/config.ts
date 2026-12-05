@@ -35,6 +35,31 @@ const envInt = (name: string, fallback: number): number => {
 };
 const envStr = (name: string, fallback: string): string => process.env[name]?.trim() || fallback;
 
+/**
+ * `~` / `~/x` 展开成 `<home>/x`（与 `bin/mailbox-send` 的 `os.path.expanduser` 同式；`~user` 不支持，原样返回）。
+ * 不展开的话 `PI_MAILBOX_DIR=~/mbox` 在本仓是字面量目录 `<cwd>/~/mbox`，与读方算的不是一个地方。
+ */
+function expandHomeTilde(p: string): string {
+	if (p === "~") return os.homedir();
+	if (p.startsWith("~/")) return path.join(os.homedir(), p.slice(2));
+	return p;
+}
+
+/**
+ * 信箱根（契约 D1，与 pi-mailbox 的 `mailboxRoot()` 同式）：
+ *   `PI_MAILBOX_DIR` > 旧名 `PI_AUTO_MAILBOX_DIR` > `PI_WECHAT_MAILBOX` > `~/.pi/agent/mailbox`。
+ * `PI_WECHAT_MAILBOX` 降级为只读别名 —— 它曾经是本仓独有的名字，读方不认，
+ * 设了就会「入站落进没人轮询的目录」（2026-12-05 审计 §1.1）。
+ */
+export function mailboxRoot(env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env): string {
+	return expandHomeTilde(
+		env.PI_MAILBOX_DIR?.trim() ||
+			env.PI_AUTO_MAILBOX_DIR?.trim() ||
+			env.PI_WECHAT_MAILBOX?.trim() ||
+			path.join(home(), ".pi", "agent", "mailbox"),
+	);
+}
+
 /** "HH:MM" → 分钟；解析失败回退默认。 */
 export function parseClock(value: string, fallbackMin: number): number {
 	const m = /^(\d{1,2}):(\d{2})$/.exec(String(value ?? "").trim());
@@ -70,7 +95,7 @@ export function loadConfig(): GatewayConfig {
 			return { token: "", userId: "" };
 		}
 	})();
-	const mailboxDir = envStr("PI_WECHAT_MAILBOX", path.join(home(), ".pi", "agent", "mailbox"));
+	const mailboxDir = mailboxRoot();
 	return {
 		baseUrl: envStr("PI_WECHAT_BASE_URL", creds.baseUrl || "https://ilinkai.weixin.qq.com"),
 		token: creds.token,

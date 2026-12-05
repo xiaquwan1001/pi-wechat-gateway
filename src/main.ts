@@ -27,6 +27,7 @@ import { readLogin, sendVerifyCode, startLogin } from "./login.ts";
 import { drainOutbox, realDeps, runGateway, type GatewayDeps } from "./gateway.ts";
 import { priorityOf } from "./router.ts";
 import { renderQr } from "./qr.ts";
+import { reportVendorProbe } from "./vendor-probe.ts";
 import {
 	UNIT,
 	clearCredentials,
@@ -361,6 +362,8 @@ async function main(): Promise<number> {
 	}
 
 	if (cmd === "drain-once") {
+		// 深引第三方 dist/：发不出去就是静默失败，先确认 4 个符号还在（缺即非 0 退出）。
+		if (!(await reportVendorProbe())) return 4;
 		ensureDirs({ outbox: p.outbox, working: p.working, sent: p.sent, failed: p.failed, pending: p.pending });
 		const deps: GatewayDeps = realDeps(p.log, cfg);
 		const state = { syncBuf: "", contextTokens: (readJson(p.context) as Record<string, string>) ?? {} };
@@ -405,6 +408,9 @@ async function main(): Promise<number> {
 		console.error(`没有可用凭据（${cfg.credentialsFile}）。先跑：pi-wechat-gateway login`);
 		return 3;
 	}
+	// 启动前置：第三方 SDK 的 4 个符号（getUpdates / sendMessageWeixin / notifyStart / notifyStop）
+	// 缺一个就不启动 —— 否则失败姿势是「日志里 poll-failed + 退避 + 收不到消息」。
+	if (!(await reportVendorProbe())) return 4;
 	ensureDirs({ outbox: p.outbox, working: p.working, sent: p.sent, failed: p.failed, pending: p.pending });
 	const controller = new AbortController();
 	const stop = () => controller.abort();

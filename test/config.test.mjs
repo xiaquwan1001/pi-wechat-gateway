@@ -1,17 +1,19 @@
 // 配置门禁：`Number("") === 0` 曾把「没设变量」当成 0，throttle / pollTimeout / requireReplyTtl 全部静默失效。
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { loadConfig, parseClock } from "../src/config.ts";
+import { loadConfig, mailboxRoot, parseClock } from "../src/config.ts";
 
 const ENV_KEYS = [
 	"PI_WECHAT_STATE",
 	"PI_WECHAT_CREDENTIALS",
 	"PI_WECHAT_BASE_URL",
 	"PI_WECHAT_MAILBOX",
+	"PI_MAILBOX_DIR",
+	"PI_AUTO_MAILBOX_DIR",
 	"PI_WECHAT_THROTTLE_MS",
 	"PI_WECHAT_POLL_TIMEOUT_MS",
 	"PI_WECHAT_REPLY_TTL_MS",
@@ -48,6 +50,35 @@ test("没设环境变量时用文档里的默认值（不能因为 Number(\"\")=
 		assert.equal(cfg.inboxTtlMs, 12 * 60 * 60_000);
 		assert.equal(cfg.hubSlug, "hub");
 		assert.deepEqual([cfg.quietFrom, cfg.quietTo], [23 * 60 + 40, 7 * 60 + 30]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+
+test("信箱根走契约 D1：PI_MAILBOX_DIR 优先，PI_WECHAT_MAILBOX 降级为别名", () => {
+	// 读方 pi-mailbox 只认 PI_MAILBOX_DIR 及两个旧别名；本仓曾经只认自己的 PI_WECHAT_MAILBOX,
+	// 于是有人按惯例设 PI_MAILBOX_DIR 时，入站消息落进没人轮询的目录 ⇒「发了没反应」。
+	assert.equal(mailboxRoot({ PI_MAILBOX_DIR: "/tmp/mbx-main" }), "/tmp/mbx-main");
+	assert.equal(mailboxRoot({ PI_WECHAT_MAILBOX: "/tmp/mbx-wx" }), "/tmp/mbx-wx");
+	assert.equal(mailboxRoot({ PI_AUTO_MAILBOX_DIR: "/tmp/mbx-auto" }), "/tmp/mbx-auto");
+	assert.equal(
+		mailboxRoot({ PI_MAILBOX_DIR: "/tmp/1", PI_WECHAT_MAILBOX: "/tmp/2" }),
+		"/tmp/1",
+		"正式名优先于本仓旧名",
+	);
+	assert.equal(mailboxRoot({ PI_MAILBOX_DIR: "  " }), join(homedir(), ".pi", "agent", "mailbox"), "空白等于没设，且默认不跟 PI_CODING_AGENT_DIR");
+	// `~` 前缀必须展开（与 Python `os.path.expanduser` 同式），否则同一个变量两侧落点不同
+	assert.equal(mailboxRoot({ PI_MAILBOX_DIR: "~/mbox" }), join(homedir(), "mbox"));
+	assert.equal(mailboxRoot({ PI_MAILBOX_DIR: "~someone/mbox" }), "~someone/mbox", "~user 形式不支持，原样返回");
+
+	const root = mkdtempSync(join(tmpdir(), "pi-wx-cfg-"));
+	try {
+		const viaMain = withEnv({ PI_WECHAT_STATE: root, PI_MAILBOX_DIR: join(root, "mbx") }, () => loadConfig());
+		assert.equal(viaMain.mailboxDir, join(root, "mbx"));
+		assert.equal(viaMain.presenceDir, join(root, "mbx", "presence"), "presenceDir 跟着 mailboxDir 走");
+		const viaAlias = withEnv({ PI_WECHAT_STATE: root, PI_WECHAT_MAILBOX: join(root, "mbx-wx") }, () => loadConfig());
+		assert.equal(viaAlias.mailboxDir, join(root, "mbx-wx"));
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
