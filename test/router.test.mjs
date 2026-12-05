@@ -61,19 +61,35 @@ test("mergeDigest / priorityOf", () => {
 	assert.equal(priorityOf(undefined), "digest");
 });
 
-test("slugFor 与 boot-agents 的 nightly 扩展同口径（跨包契约）", async () => {
+test("slugFor 与 pi-auto 同一份算法（跨包契约，逐字对拍）", async (t) => {
 	const home = (await import("node:os")).homedir();
+	const vectors = [home, "/tmp/lobcorp-remake-rs", "/tmp/a/b", "/tmp/中文 目录", "/tmp/a.b@c"];
+	// 固定向量：算法本身的期望值（GW 侧单独断言，别只想靠对拍）
 	assert.equal(slugFor(home), "home");
-	assert.equal(slugFor("/tmp/lobcorp-remake-rs"), "lobcorp-remake-rs");
-	// 存在 boot-agents/extensions/nightly.ts 时逐字对拍，防止两边各改一半
-	try {
-		const mod = await import(process.env.PI_NIGHTLY_PLUGIN ? `${process.env.PI_NIGHTLY_PLUGIN}/extensions/nightly.ts` : "/home/xuqianhui/pi-plugins/boot-agents/extensions/nightly.ts");
-		for (const p of ["/tmp/a", "/tmp/lobcorp-remake-rs", home, "/tmp/中文 目录"]) {
-			assert.equal(slugFor(p), mod.slugFor(p), `slug 口径漂移：${p}`);
+	assert.equal(slugFor("/tmp/lobcorp-remake-rs"), "tmp-lobcorp-remake-rs");
+	assert.equal(slugFor("/tmp/a/b"), "tmp-a-b", "多层目录不能只取 basename");
+	assert.equal(slugFor("/tmp/a.b@c"), "tmp-a-b-c");
+
+	// 对拍对象：**写 still 在用的实现**（pi-auto 用 slug 命名 tmux 会话与 retired/<slug>.json）；
+	// 2026-12-05 前这里指 boot-agents/extensions/nightly.ts（已退役），import 失败被 catch 吞掉 ⇒ 永远绿但不比对。
+	const candidates = [process.env.PI_AUTO_PLUGIN, (await import("node:path")).join(home, "pi-plugins", "pi-auto")].filter(Boolean);
+	let reference;
+	for (const base of candidates) {
+		try {
+			const mod = await import(`${base}/extensions/pi-auto.ts`);
+			if (typeof mod.slugFor === "function") {
+				reference = mod.slugFor;
+				break;
+			}
+		} catch {
+			/* 下一个候选 */
 		}
-	} catch {
-		// 没有 night 插件时跳过（不是失败）
 	}
+	if (!reference) {
+		t.skip("pi-auto 不在本机（或不可 import）：跨包对拍跳过 —— 这不是通过，只是无法比对");
+		return;
+	}
+	for (const p of vectors) assert.equal(slugFor(p), reference(p), `slug 口径漂移：${p}`);
 });
 
 test("旧插件状态平移：游标与 context token", async () => {
