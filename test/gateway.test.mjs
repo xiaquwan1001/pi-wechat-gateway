@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { handleInbound, drainOutbox, runGateway, bodyOf, quoteOf, sentAtOf } from "../src/gateway.ts";
+import { assertSendResult, handleInbound, drainOutbox, runGateway, bodyOf, quoteOf, sentAtOf } from "../src/gateway.ts";
 import { drainPending, listPresence } from "../src/mailbox.ts";
 import { listOutbox, writeOutbox } from "../src/queue.ts";
 
@@ -310,4 +310,12 @@ test("sentAtOf：消息级缺失时退回 item 级 create_time_ms", () => {
 	assert.equal(sentAtOf({ item_list: [{ create_time_ms: nowMs - 5000 }] }, now), nowMs - 5000);
 	assert.equal(sentAtOf({ create_time_ms: 0, item_list: [{ create_time_ms: nowMs - 2000 }] }, now), nowMs - 2000);
 	assert.equal(sentAtOf({}, now), null);
+});
+
+test("sendMessageWeixin 返回体形状校验：缺 messageId 当失败，不当成功", () => {
+	assert.doesNotThrow(() => assertSendResult({ messageId: "c-1" }));
+	assert.doesNotThrow(() => assertSendResult({ messageId: "c-1", serverMessageId: "s-1" }));
+	assert.throws(() => assertSendResult({}), /缺 messageId/);
+	assert.throws(() => assertSendResult(null), /缺 messageId/);
+	assert.throws(() => assertSendResult({ messageId: 42 }), /缺 messageId/);
 });

@@ -294,6 +294,16 @@ async function sendOne(cfg: GatewayConfig, state: GatewayState, deps: GatewayDep
 
 // ---------------------------------------------------------------- 主循环
 
+/**
+ * 上游 `sendMessageWeixin` 的成功契约：`{ messageId: string, serverMessageId?: string }`，失败直接 throw。
+ * 我们深引的是 `dist/**`（无 exports 保证），返回体一旦改名不能当成功——把它变成响亮的 send-failed。
+ */
+export function assertSendResult(result: unknown): void {
+	if (!result || typeof result !== "object" || typeof (result as { messageId?: unknown }).messageId !== "string") {
+		throw new Error(`sendMessageWeixin 返回体不符合预期（缺 messageId）：${JSON.stringify(result)?.slice(0, 200)}`);
+	}
+}
+
 export function realDeps(logFile: string, cfg?: GatewayConfig): GatewayDeps {
 	const cfgBaseUrl = () => cfg?.baseUrl ?? "";
 	const cfgToken = () => cfg?.token ?? "";
@@ -320,7 +330,9 @@ export function realDeps(logFile: string, cfg?: GatewayConfig): GatewayDeps {
 		},
 		async sendText(params) {
 			const mod = await import("@tencent-weixin/openclaw-weixin/dist/src/messaging/send.js");
-			return mod.sendMessageWeixin(params as never);
+			const result: unknown = await mod.sendMessageWeixin(params as never);
+			assertSendResult(result);
+			return result;
 		},
 		sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
 		now: () => new Date(),

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **发送返回体形状校验**：`realDeps.sendText` 调完第三方 `sendMessageWeixin` 后要求返回
+  `{ messageId: string }`（上游契约），结构变了当 `send-failed` 抛出，而不是把 `undefined` 当成功。
+  校验抽成纯函数 `assertSendResult`，新增 5 条断言。
+- 新增 `.github/workflows/ci.yml`（install + `npm run validate`）。
+
 ## 0.3.1 — 2026-12-05
 
 - **响亮失败**：`run` / `drain-once` 在第三方微信 SDK 的接口与锁定版本不匹配时**拒绝启动**——
