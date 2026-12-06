@@ -18,6 +18,10 @@
   `node src/main.ts run`（systemd unit）与 `~/.local/bin` 软链路径不受影响。包装器 shebang 用
   `--disable-warning=ExperimentalWarning` 定向压掉那一条警告（不用全局屏蔽）。`files` 补 `bin`/`docs`，
   `keywords` 补 `mcp`/`cli`；`check` 脚本加包装器语法检查。
+- **运行环境要求**：包装器依赖 `node:module` 的 `stripTypeScriptTypes`，需要带 TypeScript 支持的 Node 构建
+  （官方二进制 / fnm / pi 自带都行；实测 Debian/Ubuntu 发行版 `/usr/bin/node` 22.22.1 报 `ERR_NO_TYPESCRIPT`）。
+  遇到这种 Node 时包装器直接打出可执行文件与版本并 `exit 78`，不再抛无头异常。systemd unit 增加
+  `PI_WECHAT_DELIVER=queue`（入站进队列，由 `wechat_pull` 拉取）。
 - README：npm 安装（含入口说明）、命令/退出码、`PI_WECHAT_DELIVER` 两种模式对照、MCP 工具表与
   `mcp.json` 接线片段。
 - 测试 53 → 73 条：新增 `test/deliver.test.mjs`（7）、`test/mcp.test.mjs`（10，含用 pi 客户端自己的

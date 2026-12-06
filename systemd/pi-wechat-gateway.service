@@ -11,6 +11,8 @@ Type=simple
 WorkingDirectory=%h/pi-plugins/pi-wechat-gateway
 ExecStart=%h/.local/share/pi-node/current/bin/node %h/pi-plugins/pi-wechat-gateway/src/main.ts run
 Environment=PI_WECHAT_STATE=%h/.pi/wechat
+# 只保留 CLI/MCP 通道：入站落 inbox-queue，由 wechat_pull 拉取（不再注入 pi-mailbox）
+Environment=PI_WECHAT_DELIVER=queue
 Environment=NODE_ENV=production
 # 境外 443 直连是黑洞（硬规则 1）；微信 iLink 是国内域名，走 no_proxy 直连
 Environment=http_proxy=http://127.0.0.1:7890
