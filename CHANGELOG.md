@@ -20,7 +20,7 @@
   `keywords` 补 `mcp`/`cli`；`check` 脚本加包装器语法检查。
 - README：npm 安装（含入口说明）、命令/退出码、`PI_WECHAT_DELIVER` 两种模式对照、MCP 工具表与
   `mcp.json` 接线片段。
-- 测试 53 → 72 条：新增 `test/deliver.test.mjs`（6）、`test/mcp.test.mjs`（10，含用 pi 客户端自己的
+- 测试 53 → 73 条：新增 `test/deliver.test.mjs`（7）、`test/mcp.test.mjs`（10，含用 pi 客户端自己的
   `McpClient` + `StdioTransport` 打通握手）、`test/npm-install.test.mjs`（2：真实
   `npm pack → npm install → .bin/… status`＋MCP 握手；以及「systemd unit 仍指 src/main.ts」的零变更门禁），
   `config`/`ops` 各补默认模式与 status 的断言。

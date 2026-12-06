@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { claimQueuedInbound, deliverInbound, deliveryModeOf, drainDelivered, listQueuedInbound, queueDepth, writeQueuedInbound } from "../src/deliver.ts";
-import { handleInbound } from "../src/gateway.ts";
+import { handleInbound, runGateway } from "../src/gateway.ts";
 import { slugFor } from "../src/slug.ts";
 
 const NOW = new Date("2026-12-06T12:00:00+08:00");
@@ -147,6 +147,37 @@ test("claimQueuedInbound：rename 是原子的，同一条只能被拉走一次"
 		assert.equal(listQueuedInbound(queueDir).length, 0);
 		assert.equal(JSON.parse(readFileSync(first, "utf8")).text, "唯一一条");
 		assert.equal(existsSync(join(readDir, "a")), true, "已读按 slug 归档，便于审计");
+	} finally {
+		env.cleanup();
+	}
+});
+
+test("queue 模式：主循环收消息不需要 presence（跑一轮 runGateway 就落队列）", async () => {
+	const env = makeEnv("queue");
+	try {
+		const ac = new AbortController();
+		let polls = 0;
+		const deps = {
+			...env.deps,
+			getUpdates: async () => {
+				polls += 1;
+				if (polls > 1) {
+					ac.abort();
+					return { msgs: [] };
+				}
+				return { msgs: [{ from_user_id: "me", item_list: [{ type: 1, text_item: { text: "@proj-x 队列里见" } }] }] };
+			},
+			sleep: async () => {},
+		};
+		await runGateway(env.cfg, deps, ac.signal);
+		const queued = listQueuedInbound(join(env.stateDir, "inbox-queue"));
+		assert.deepEqual(
+			queued.map((e) => [e.slug, e.item.text]),
+			[["proj-x", "队列里见"]],
+			"没有 presence 也必须收下（这是 queue 模式存在的理由）",
+		);
+		assert.equal(existsSync(join(env.mailboxDir, "inbox")), false, "queue 模式不写 pi-mailbox 信箱");
+		assert.equal(readdirSync(join(env.stateDir, "pending")).length, 0, "queue 模式也不落 pending（空目录是 runGateway 的 ensureDirs）");
 	} finally {
 		env.cleanup();
 	}
