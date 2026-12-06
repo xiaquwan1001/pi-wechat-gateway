@@ -390,14 +390,21 @@ async function main(): Promise<number> {
 
 // 只有被直接执行时才跑：`import('./src/main.ts')`（单测/自检）绝不能顺手拉起真网关。
 // 命令行走 ~/.local/bin 的符号链接进来：必须 realpath，否则「被直接执行」判不出来（会静默什么都不做）。
+// 第二条入口是 npm 包的 bin（`bin/pi-wechat-gateway.mjs`）：它 import 本文件，argv[1] 指向包装器而不是
+// 本文件，但那仍然是「人跑这个 CLI」，与 import 自检要区分开。
 const selfPath = fileURLToPath(import.meta.url);
+const binPath = fileURLToPath(new URL("../bin/pi-wechat-gateway.mjs", import.meta.url));
 const invokedDirectly = (() => {
 	if (!process.argv[1]) return false;
-	try {
-		return fs.realpathSync(path.resolve(process.argv[1])) === selfPath;
-	} catch {
-		return path.resolve(process.argv[1]) === selfPath;
-	}
+	const resolveReal = (p: string): string => {
+		try {
+			return fs.realpathSync(path.resolve(p));
+		} catch {
+			return path.resolve(p);
+		}
+	};
+	const argv1 = resolveReal(process.argv[1]);
+	return argv1 === selfPath || argv1 === binPath;
 })();
 if (invokedDirectly) {
 	main()

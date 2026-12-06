@@ -19,9 +19,10 @@
     "node": ">=22.19.0"
   },
   "bin": {
-    "pi-wechat-gateway": "src/main.ts"
+    "pi-wechat-gateway": "bin/pi-wechat-gateway.mjs"
   },
   "files": [
+    "bin",
     "src",
     "systemd",
     "docs",
@@ -31,7 +32,7 @@
   ],
   "scripts": {
     "test": "node --test 'test/*.test.mjs'",
-    "check": "node --check src/main.ts 2>/dev/null || node --input-type=module -e \"await import('./src/router.ts'); await import('./src/queue.ts'); console.log('ok')\"",
+    "check": "node --check bin/pi-wechat-gateway.mjs && node --input-type=module -e \"await import('./src/router.ts'); await import('./src/queue.ts'); console.log('check ok')\"",
     "validate": "npm run test && npm run check && npm run smoke",
     "smoke": "node --input-type=module -e \"const p = await import('./src/vendor-probe.ts'); if (typeof p.probeVendor !== 'function') throw new Error('vendor-probe: 未导出 probeVendor'); await import('./src/gateway.ts'); await import('./src/mcp.ts'); await import('./src/status.ts'); await import('./src/main.ts'); console.log('import smoke ok')\""
   },
