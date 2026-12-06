@@ -26,6 +26,7 @@ import { readLogin, sendVerifyCode, startLogin } from "./login.ts";
 import { drainOutbox, realDeps, runGateway, type GatewayDeps } from "./gateway.ts";
 import { priorityOf } from "./router.ts";
 import { renderQr } from "./qr.ts";
+import { serveMcp } from "./mcp.ts";
 import { buildStatus } from "./status.ts";
 import { reportVendorProbe } from "./vendor-probe.ts";
 import {
@@ -329,6 +330,12 @@ async function main(): Promise<number> {
 		const state = { syncBuf: "", contextTokens: (readJson(p.context) as Record<string, string>) ?? {} };
 		const sent = await drainOutbox(cfg, state, deps);
 		console.log(`drained: ${sent} 条（看 ${p.sent} / ${p.failed}）`);
+		return 0;
+	}
+
+	if (cmd === "mcp") {
+		// stdio MCP server：stdout 只走 JSON-RPC，日志/诊断一律进 stderr（否则客户端解析器会把日志当协议帧）
+		await serveMcp();
 		return 0;
 	}
 
