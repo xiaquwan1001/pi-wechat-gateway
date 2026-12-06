@@ -1,7 +1,71 @@
 # pi-wechat-gateway
 
-**一条微信通道，多个 Pi 会话。** 出站：任何会话往 outbox 落一个 JSON；入站：网关路由后投进该会话的
-`pi-mailbox` 信箱（`sendUserMessage`，真正进上下文）。会话不再各自持有微信桥，也就不再有「单桥单会话」的锁。
+**一条微信通道，多个 Pi 会话**，一个**独立 CLI 包**（没有 pi 扩展面：装它不需要 Pi，也不需要 pi-mailbox）。
+出站：任何程序往 `outbox/` 落一个 JSON，网关是唯一发送者；入站：网关按引用/前缀路由到某个 slug，再交给
+**投递适配器**——默认写 `pi-mailbox` 信箱（装了 pi-mailbox 的会话直接进上下文），也可以切成纯文件队列
+（`PI_WECHAT_DELIVER=queue`，任何进程/agent 自己来拉）。
+
+## 安装
+
+```bash
+npm i -g pi-wechat-gateway        # 需要 Node >= 22.19（直接执行 .ts，靠 Node 的类型剥离）
+pi-wechat-gateway login           # 扫码配对（第一次必须做）
+pi-wechat-gateway install         # 写 systemd user 单元 + ~/.local/bin 符号链接并 enable
+pi-wechat-gateway start
+```
+
+不装 systemd 也行：`pi-wechat-gateway run` 前台跑（一个账号只能有一个长轮询）。
+
+## 命令
+
+```bash
+pi-wechat-gateway status                     # 服务/心跳/凭据/投递模式+队列深度/outbox/pending（JSON）
+pi-wechat-gateway send <slug> <text…> [--priority=digest|now|urgent] [--reply]
+pi-wechat-gateway drain-once                 # 只跑一轮发送（排查发送失败用）
+pi-wechat-gateway mcp                        # stdio MCP server（见下）
+pi-wechat-gateway start|stop|restart [--wait=20]
+pi-wechat-gateway login [--no-wait] | logout [--yes]
+pi-wechat-gateway login-status | login-code <数字>
+pi-wechat-gateway install | uninstall | run | help
+```
+
+**退出码**：`0` 成功 ／ `1` 操作失败 ／ `2` 用法错误或需要 `--yes` ／ `3` 无凭据 ／ `4` systemd 单元不可用或
+第三方微信 SDK 接口不匹配（`run` 拒绝启动）。
+
+## 入站投递：`PI_WECHAT_DELIVER`
+
+| 值 | 行为 | 依赖 |
+|---|---|---|
+| `mailbox`（默认） | 路由后进 `pi-mailbox` 的 `inbox/<pid>/`；目标会话离线则落 `pending/`，上线后补投（积压消息自报年龄） | 需要 pi-mailbox 的 `presence/<pid>.json` 才能知道投给谁 |
+| `queue` | 落 `<stateDir>/inbox-queue/<slug>/<到达毫秒>-<seq>.json`，含 `slug`/`text`/`sentAt`/`arrivedAt`；**不读 presence** | 无。消费方自己拉（MCP `wechat_pull`，或任何读文件的程序）；拉走 = 原子 rename 到 `inbox-queue-read/<slug>/` |
+
+认不出来的值一律当 `mailbox`（拼错不许静默改线上行为）。`status` 的 `delivery.mode` / `delivery.queue.depth`
+就是当前模式与积压深度。
+
+## MCP server（stdio）
+
+`pi-wechat-gateway mcp` 起一个 stdio MCP server（协议照 `@earendil-works/pi-mcp` 客户端实现，零新增依赖）：
+stdout 只有换行分隔的 JSON-RPC 2.0，诊断一律进 stderr。它与 daemon 是**同一 `stateDir` 的两个进程，只通过文件协作**
+（发送 = 落 outbox；拉取 = rename 队列文件），互不 import 运行时状态。
+
+| 工具 | 参数 | 作用 |
+|---|---|---|
+| `wechat_send` | `slug` 或 `pid`（二选一）+ `text`，可选 `priority`/`reply` | 往 outbox 落一条，由 daemon 发出（`[slug]` 前缀） |
+| `wechat_pull` | 可选 `slug`/`limit`（默认 20） | 拉 `inbox-queue` 里的入站消息并标记已读；前缀（含积压年龄）按拉取时刻算 |
+| `wechat_status` | — | 与 CLI `status` 同一份 JSON 载荷 |
+
+接进 pi 的配置片段（写进 `~/.pi/agent/mcp.json` 的 `mcpServers`，由 L0 接线）：
+
+```json
+"wechat": {
+  "command": "pi-wechat-gateway",
+  "args": ["mcp"],
+  "env": { "PI_WECHAT_STATE": "/home/<you>/.pi/wechat", "PI_WECHAT_DELIVER": "queue" },
+  "description": "微信网关：wechat_send / wechat_pull / wechat_status"
+}
+```
+
+注意：`wechat_pull` 只读 `queue` 模式的队列；`mailbox` 模式下入站直接进 pi-mailbox，队列为空。
 
 ![cli](docs/demo.png)
 
@@ -27,10 +91,11 @@
            路由：引用文本里的 [slug] > @slug > 最近一条 requiresReply > hub
                         │
                         ▼
-   ~/.pi/agent/mailbox/inbox/<pid>/*.json  →  pi-mailbox 扩展  →  该会话上下文
-                        │（目标会话离线）
-                        ▼
-              ~/.pi/wechat/pending/<ts>-<seq>-<rand>.json → 上线后由 drainPending 补投
+   PI_WECHAT_DELIVER=mailbox（默认）
+     ~/.pi/agent/mailbox/inbox/<pid>/*.json → pi-mailbox 扩展 → 该会话上下文
+     （目标会话离线）~/.pi/wechat/pending/<ts>-<seq>-<rand>.json → 上线后补投
+   PI_WECHAT_DELIVER=queue
+     ~/.pi/wechat/inbox-queue/<slug>/<ts>-<seq>.json → wechat_pull / 任何读文件的程序
 ```
 
 ## 入站消息在会话里长什么样
@@ -50,7 +115,7 @@
 - 落在信箱里的消息带 `expiresAt`（默认 12h）：进程被杀后残留的旧消息不会被 pid 复用的新会话当「刚收到」，
   pi-mailbox 见过期就扣下并写 `~/.pi/agent/mailbox/logs/expired.log`。
 
-环境变量：`PI_WECHAT_STALE_AFTER_MS`（积压判定阈值，默认 600000）、
+环境变量：`PI_WECHAT_DELIVER`（`mailbox`｜`queue`，默认 `mailbox`）、`PI_WECHAT_STALE_AFTER_MS`（积压判定阈值，默认 600000）、
 `PI_WECHAT_INBOX_TTL_MS`（信箱有效期，默认 12h，`0` = 不过期）、
 `PI_WECHAT_THROTTLE_MS`（出站间隔，默认 1500）、`PI_WECHAT_POLL_TIMEOUT_MS`（长轮询超时，默认 35000）、
 `PI_WECHAT_REPLY_TTL_MS`（「最近提问」路由有效期，默认 30min）。
@@ -68,15 +133,7 @@
 - `requiresReply=true` 会把该会话记为「最近提问」：用户不引用、不带前缀直接回，也回到它（TTL 30 min）；
 - 发送失败重试 3 次后落 `failed/`，不丢证据。
 
-## 命令（给人用）
-
-装一次就够（写好 `~/.local/bin/pi-wechat-gateway` 符号链接 + systemd 单元并 enable）：
-
-```bash
-pi-wechat-gateway install
-```
-
-日常：
+## 日常运维（装好之后）
 
 ```bash
 pi-wechat-gateway status                     # 服务/心跳/队列/凭据/在线会话/待投递（JSON）

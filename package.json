@@ -1,13 +1,16 @@
 {
   "name": "pi-wechat-gateway",
-  "version": "0.3.2",
-  "description": "One WeChat channel, many Pi sessions: an out-of-process iLink gateway that fans notifications in, routes replies back by quote/prefix, and keeps every session free of the single-bridge lock.",
+  "version": "0.4.0",
+  "description": "Standalone WeChat (iLink) CLI gateway: one WeChat channel for many Pi sessions — fans notifications in, routes replies back by quote/prefix, and exposes send/pull/status as an MCP stdio server. pi-mailbox is optional.",
   "keywords": [
     "pi",
     "wechat",
     "ilink",
     "gateway",
-    "notifications"
+    "notifications",
+    "cli",
+    "mcp",
+    "model-context-protocol"
   ],
   "type": "module",
   "license": "MIT",
@@ -21,6 +24,7 @@
   "files": [
     "src",
     "systemd",
+    "docs",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
@@ -29,7 +33,7 @@
     "test": "node --test 'test/*.test.mjs'",
     "check": "node --check src/main.ts 2>/dev/null || node --input-type=module -e \"await import('./src/router.ts'); await import('./src/queue.ts'); console.log('ok')\"",
     "validate": "npm run test && npm run check && npm run smoke",
-    "smoke": "node --input-type=module -e \"const p = await import('./src/vendor-probe.ts'); if (typeof p.probeVendor !== 'function') throw new Error('vendor-probe: 未导出 probeVendor'); await import('./src/gateway.ts'); await import('./src/main.ts'); console.log('import smoke ok')\""
+    "smoke": "node --input-type=module -e \"const p = await import('./src/vendor-probe.ts'); if (typeof p.probeVendor !== 'function') throw new Error('vendor-probe: 未导出 probeVendor'); await import('./src/gateway.ts'); await import('./src/mcp.ts'); await import('./src/status.ts'); await import('./src/main.ts'); console.log('import smoke ok')\""
   },
   "dependencies": {
     "@tencent-weixin/openclaw-weixin": "2.4.10",

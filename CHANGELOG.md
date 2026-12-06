@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.0 — 2026-12-06
+
+- **投递适配器（解耦 pi-mailbox）**：新增 `src/deliver.ts`，入站落点由 `PI_WECHAT_DELIVER` 决定。
+  `mailbox`（默认，线上 systemd 服务不变：在线进 `inbox/<pid>/`、离线落 `pending/`）；
+  `queue` 落 `<stateDir>/inbox-queue/<slug>/<到达毫秒>-<seq>.json`（`slug`/`text`/`sentAt`/`arrivedAt`），
+  **不读 presence**，消费方拉走 = 原子 rename 到 `inbox-queue-read/<slug>/`。认不出的值一律当 `mailbox`。
+- `status` 增加 `delivery: { mode, queue: { depth, slugs[] } }`；`status` 载荷抽到 `src/status.ts`，
+  CLI 与 MCP 共用同一份，不再各说一套。
+- **stdio MCP server**：`pi-wechat-gateway mcp`，工具 `wechat_send` / `wechat_pull` / `wechat_status`。
+  协议照 `@earendil-works/pi-mcp@1.8.0` 客户端实现：换行分隔 JSON-RPC 2.0、`initialize` 回客户端
+  `SUPPORTED_PROTOCOL_VERSIONS` 里的版本、`tools/list` 带 `inputSchema`、`tools/call` 回 `{content:[...]}`、
+  `ping` 回 `{}`；零新增依赖。与 daemon 只通过 `stateDir` 里的文件协作（发送落 outbox，拉取 rename 队列）。
+- **独立 CLI 包**：`files` 补 `docs`（README 截图在 npm 上不再裂图）、`keywords` 补 `mcp`/`cli`；
+  README 增加 npm 安装、命令/退出码、`PI_WECHAT_DELIVER` 两种模式、MCP 工具表与 `mcp.json` 接线片段。
+- 测试 53 → 70 条：新增 `test/deliver.test.mjs`（6）、`test/mcp.test.mjs`（10，含用 pi 客户端自己的
+  `McpClient` + `StdioTransport` 打通握手），`config`/`ops` 各补默认模式与 status 的断言。
+
 ## 0.3.2 — 2026-12-06
 
 - **发送返回体形状校验**：`realDeps.sendText` 调完第三方 `sendMessageWeixin` 后要求返回
