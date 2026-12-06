@@ -3,6 +3,9 @@ on: [push, pull_request]
 jobs:
   validate:
     runs-on: ubuntu-latest
+    env:
+      # 用例断言的是「本地时间」格式（微信积压消息要显示发出时刻）；固定时区免得 CI(UTC) 与开发机(UTC+8) 不一致。
+      TZ: Asia/Shanghai
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
