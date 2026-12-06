@@ -24,6 +24,12 @@ Environment=no_proxy=localhost,127.0.0.1,::1,weixin.qq.com,qq.com,ustc.edu.cn,ed
 # rejection 已在 src/main.ts 里记一行 journal 后 exit(1)（不吞不忽略），这里负责把它拉回来。
 Restart=always
 RestartSec=10
+# …但「重启也不会自愈」的配置类失败必须排除，否则它们跟着 always 空转约 11 次 × 10s 才进 failed：
+#   exit 3 = 没凭据/没配对（src/main.ts 的 `run` 分支：缺 token 或 userId）
+#   exit 4 = vendor 探针缺符号（第三方 SDK 的 getUpdates/sendMessageWeixin/notifyStart/notifyStop 不全）
+# 这 110 秒里单通道网关收不到任何消息，journal 只重复同一句原因；直接 failed 等人跑
+# `pi-wechat-gateway login` 或按 vendor 提示 `npm install` 更诚实。异常崩溃是 exit 1 ⇒ 仍由 always 拉回来。
+RestartPreventExitStatus=3 4
 StandardOutput=journal
 StandardError=journal
 
