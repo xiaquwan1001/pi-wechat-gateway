@@ -12,10 +12,18 @@
   协议照 `@earendil-works/pi-mcp@1.8.0` 客户端实现：换行分隔 JSON-RPC 2.0、`initialize` 回客户端
   `SUPPORTED_PROTOCOL_VERSIONS` 里的版本、`tools/list` 带 `inputSchema`、`tools/call` 回 `{content:[...]}`、
   `ping` 回 `{}`；零新增依赖。与 daemon 只通过 `stateDir` 里的文件协作（发送落 outbox，拉取 rename 队列）。
-- **独立 CLI 包**：`files` 补 `docs`（README 截图在 npm 上不再裂图）、`keywords` 补 `mcp`/`cli`；
-  README 增加 npm 安装、命令/退出码、`PI_WECHAT_DELIVER` 两种模式、MCP 工具表与 `mcp.json` 接线片段。
-- 测试 53 → 70 条：新增 `test/deliver.test.mjs`（6）、`test/mcp.test.mjs`（10，含用 pi 客户端自己的
-  `McpClient` + `StdioTransport` 打通握手），`config`/`ops` 各补默认模式与 status 的断言。
+- **独立 CLI 包 / 打包可安装性**：`bin` 从 `src/main.ts` 改为 `bin/pi-wechat-gateway.mjs`（薄包装器：
+  `register()` + `stripTypeScriptTypes()` 擦类型后 import 源码）。原因实测：Node 拒绝剥离 node_modules 下的
+  `.ts`（`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`），原 bin 在 `npm i -g` 后必崩；仓库内
+  `node src/main.ts run`（systemd unit）与 `~/.local/bin` 软链路径不受影响。包装器 shebang 用
+  `--disable-warning=ExperimentalWarning` 定向压掉那一条警告（不用全局屏蔽）。`files` 补 `bin`/`docs`，
+  `keywords` 补 `mcp`/`cli`；`check` 脚本加包装器语法检查。
+- README：npm 安装（含入口说明）、命令/退出码、`PI_WECHAT_DELIVER` 两种模式对照、MCP 工具表与
+  `mcp.json` 接线片段。
+- 测试 53 → 72 条：新增 `test/deliver.test.mjs`（6）、`test/mcp.test.mjs`（10，含用 pi 客户端自己的
+  `McpClient` + `StdioTransport` 打通握手）、`test/npm-install.test.mjs`（2：真实
+  `npm pack → npm install → .bin/… status`＋MCP 握手；以及「systemd unit 仍指 src/main.ts」的零变更门禁），
+  `config`/`ops` 各补默认模式与 status 的断言。
 
 ## 0.3.2 — 2026-12-06
 

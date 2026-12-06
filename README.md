@@ -8,13 +8,19 @@
 ## 安装
 
 ```bash
-npm i -g pi-wechat-gateway        # 需要 Node >= 22.19（直接执行 .ts，靠 Node 的类型剥离）
+npm i -g pi-wechat-gateway        # Node >= 22.19；无构建步骤（源码就是 .ts，Node 运行时擦类型）
 pi-wechat-gateway login           # 扫码配对（第一次必须做）
 pi-wechat-gateway install         # 写 systemd user 单元 + ~/.local/bin 符号链接并 enable
 pi-wechat-gateway start
 ```
 
 不装 systemd 也行：`pi-wechat-gateway run` 前台跑（一个账号只能有一个长轮询）。
+
+**关于入口**：包里的 `bin` 是 `bin/pi-wechat-gateway.mjs`（薄包装器），它注册一个「擦类型」loader 再
+`import ../src/main.ts`。之所以不能直接 `bin: src/main.ts`：Node 的类型剥离拒绝 node_modules 下的 `.ts`
+（`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`），`npm i -g` 后 CLI 会直接崩（`test/npm-install.test.mjs`
+把 `npm pack → npm install → status` 做成了门禁）。`node src/main.ts run`（systemd 单元走的就是它）不受影响。
+pi-mailbox **不是**依赖：`mailbox` 模式下它存在就投进信箱，不存在就用 `queue` 模式。
 
 ## 命令
 
