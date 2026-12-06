@@ -16,6 +16,7 @@ import { drainDelivered, deliverInbound } from "./deliver.ts";
 import { ensureDirs, listOutbox, claim, finish, readItem, type OutboxItem } from "./queue.ts";
 import { cursorBelongsToBot, importContextTokens, importCursor, type LegacyCursor, type LegacyTokens } from "./migrate.ts";
 import { formatOutbound, mergeDigest, priorityOf, routeInbound, shouldSend, trustedSentAt, type Priority } from "./router.ts";
+import { writeStateJson } from "./state-file.ts";
 
 const MAX_ATTEMPTS = 3;
 
@@ -154,10 +155,7 @@ export function resolveState(
 
 function saveJson(file: string, value: unknown): void {
 	try {
-		fs.mkdirSync(path.dirname(file), { recursive: true });
-		const tmp = `${file}.${process.pid}.tmp`;
-		fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`);
-		fs.renameSync(tmp, file);
+		writeStateJson(file, value);
 	} catch {
 		/* ignore */
 	}
@@ -261,7 +259,7 @@ function requeueOrFail(p: ReturnType<typeof gwPaths>, working: string, error: un
 	}
 	// 放回 outbox，下次再试（保留文件名，避免乱序）
 	try {
-		fs.writeFileSync(working, `${JSON.stringify({ ...(item ?? {}), attempts, lastError: String(error) }, null, 2)}\n`);
+		writeStateJson(working, { ...(item ?? {}), attempts, lastError: String(error) });
 		fs.renameSync(working, path.join(p.outbox, path.basename(working)));
 	} catch {
 		/* ignore */

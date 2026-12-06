@@ -2,6 +2,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { ensureStateDir, writeStateJson } from "./state-file.ts";
+
 export type OutboxItem = {
 	id: string;
 	slug: string;
@@ -14,7 +16,7 @@ export type OutboxItem = {
 };
 
 export function ensureDirs(dirs: Record<string, string>): void {
-	for (const dir of Object.values(dirs)) fs.mkdirSync(dir, { recursive: true });
+	for (const dir of Object.values(dirs)) ensureStateDir(dir);
 }
 
 export function readItem(file: string): OutboxItem | null {
@@ -49,11 +51,11 @@ export function claim(file: string, workingDir: string): { item: OutboxItem; wor
 
 export function finish(working: string, dir: string, extra: Record<string, unknown> = {}): void {
 	try {
-		fs.mkdirSync(dir, { recursive: true });
+		ensureStateDir(dir);
 		const target = path.join(dir, path.basename(working));
 		fs.renameSync(working, target);
 		if (Object.keys(extra).length > 0) {
-			fs.writeFileSync(target, `${JSON.stringify({ ...JSON.parse(fs.readFileSync(target, "utf8")), ...extra }, null, 2)}\n`);
+			writeStateJson(target, { ...JSON.parse(fs.readFileSync(target, "utf8")), ...extra });
 		}
 	} catch {
 		/* ignore */
@@ -73,9 +75,9 @@ export function listOutbox(outboxDir: string): string[] {
 }
 
 export function writeOutbox(outboxDir: string, item: OutboxItem): string {
-	fs.mkdirSync(outboxDir, { recursive: true });
+	ensureStateDir(outboxDir);
 	const name = `${item.createdAt.replace(/[:.]/g, "-")}-${Math.random().toString(36).slice(2, 8)}.json`;
 	const file = path.join(outboxDir, name);
-	fs.writeFileSync(file, `${JSON.stringify(item, null, 2)}\n`);
+	writeStateJson(file, item);
 	return file;
 }

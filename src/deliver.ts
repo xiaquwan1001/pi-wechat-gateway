@@ -15,6 +15,7 @@ import path from "node:path";
 import type { GatewayConfig } from "./config.ts";
 import { drainPending, findPidForSlug, deliverInbox, writePending } from "./mailbox.ts";
 import { formatInbound } from "./router.ts";
+import { ensureStateDir, writeStateJson } from "./state-file.ts";
 
 export type DeliveryMode = "mailbox" | "queue";
 
@@ -73,12 +74,10 @@ const nextSeq = (): string => String(queueSeq++).padStart(6, "0");
 
 export function writeQueuedInbound(queueDir: string, item: QueuedInbound): string {
 	const dir = path.join(queueDir, item.slug);
-	fs.mkdirSync(dir, { recursive: true });
+	ensureStateDir(dir);
 	const name = `${Date.parse(item.arrivedAt) || Date.now()}-${nextSeq()}-${Math.random().toString(36).slice(2, 6)}.json`;
 	const file = path.join(dir, name);
-	const tmp = `${file}.tmp`;
-	fs.writeFileSync(tmp, `${JSON.stringify(item, null, 2)}\n`);
-	fs.renameSync(tmp, file);
+	writeStateJson(file, item);
 	return file;
 }
 
@@ -116,7 +115,7 @@ export function listQueuedInbound(queueDir: string): QueuedEntry[] {
 /** 拉走一条：rename 进 `readDir/<slug>/`。并发下只有一个调用者能成功（rename 是原子的）。 */
 export function claimQueuedInbound(entry: QueuedEntry, readDir: string): string | null {
 	const dir = path.join(readDir, entry.slug);
-	fs.mkdirSync(dir, { recursive: true });
+	ensureStateDir(dir);
 	const target = path.join(dir, path.basename(entry.file));
 	try {
 		fs.renameSync(entry.file, target);

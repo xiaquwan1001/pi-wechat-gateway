@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { formatInbound } from "./router.ts";
 import { slugFor } from "./slug.ts";
+import { ensureStateDir, writeStateJson } from "./state-file.ts";
 
 /** 信箱里躺多久还算「有效」：超过就不投（默认 12 小时）。 */
 export const DEFAULT_INBOX_TTL_MS = 12 * 60 * 60_000;
@@ -51,7 +52,7 @@ export function findPidForSlug(presenceDir: string, slug: string): number | null
 /** `expiresAt` 给 pi-mailbox 用：进程被杀后留在 `inbox/<pid>/` 的旧消息，不该被 pid 复用的新会话当「刚收到」。 */
 export function deliverInbox(mailboxDir: string, pid: number, text: string, from: string, opts: { now?: Date; ttlMs?: number } = {}): string {
 	const dir = path.join(mailboxDir, "inbox", String(pid));
-	fs.mkdirSync(dir, { recursive: true });
+	ensureStateDir(dir);
 	const now = opts.now ?? new Date();
 	const ttl = opts.ttlMs ?? DEFAULT_INBOX_TTL_MS;
 	// 文件名即投递顺序：pi-mailbox 按文件名排序投递，同一毫秒多条时不能靠随机串定序
@@ -59,7 +60,7 @@ export function deliverInbox(mailboxDir: string, pid: number, text: string, from
 	const file = path.join(dir, name);
 	const payload: Record<string, unknown> = { text, from, ts: now.toISOString() };
 	if (ttl > 0) payload.expiresAt = new Date(now.getTime() + ttl).toISOString();
-	fs.writeFileSync(file, `${JSON.stringify(payload, null, 2)}\n`);
+	writeStateJson(file, payload);
 	return file;
 }
 
@@ -71,13 +72,11 @@ let pendingSeq = 0;
 const nextSeq = (): string => String(pendingSeq++).padStart(6, "0");
 
 export function writePending(pendingDir: string, item: PendingItem): string {
-	fs.mkdirSync(pendingDir, { recursive: true });
+	ensureStateDir(pendingDir);
 	// 一条一个文件：旧版按 `<slug>.json` 存，同一会话离线期间的第二条会静默顶掉第一条
 	const name = `${Date.now()}-${nextSeq()}-${Math.random().toString(36).slice(2, 6)}.json`;
 	const file = path.join(pendingDir, name);
-	const tmp = `${file}.tmp`;
-	fs.writeFileSync(tmp, `${JSON.stringify(item, null, 2)}\n`);
-	fs.renameSync(tmp, file);
+	writeStateJson(file, item);
 	return file;
 }
 

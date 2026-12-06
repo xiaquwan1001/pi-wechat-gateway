@@ -10,6 +10,8 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { ensureStateDir, writeStateJson } from "./state-file.ts";
+
 export const UNIT = "pi-wechat-gateway.service";
 export const CLEARED_MARKER = "credentials.cleared";
 
@@ -93,8 +95,8 @@ export function clearCredentials(stateDir: string, now: () => Date = () => new D
 		}
 	}
 	const marker = path.join(stateDir, CLEARED_MARKER);
-	fs.mkdirSync(stateDir, { recursive: true });
-	fs.writeFileSync(marker, `${JSON.stringify({ at: now().toISOString(), reason: "cli: credentials clear" }, null, 2)}\n`);
+	ensureStateDir(stateDir);
+	writeStateJson(marker, { at: now().toISOString(), reason: "cli: credentials clear" });
 	return { removed, missing, marker };
 }
 

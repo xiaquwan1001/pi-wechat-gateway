@@ -9,6 +9,8 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { ensureStateDir, writeStateJson } from "./state-file.ts";
+
 export function loginPaths(stateDir: string) {
 	return {
 		json: path.join(stateDir, "login.json"),
@@ -17,13 +19,6 @@ export function loginPaths(stateDir: string) {
 		credentials: path.join(stateDir, "credentials.json"),
 		worker: new URL("./login-worker.ts", import.meta.url).pathname,
 	};
-}
-
-function writeJson(file: string, value: unknown): void {
-	fs.mkdirSync(path.dirname(file), { recursive: true });
-	const tmp = `${file}.${process.pid}.tmp`;
-	fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`);
-	fs.renameSync(tmp, file);
 }
 
 export function readLogin(stateDir: string): Record<string, unknown> | null {
@@ -37,7 +32,7 @@ export function readLogin(stateDir: string): Record<string, unknown> | null {
 /** 启动一次后台配对：立刻返回（二维码 URL 在 login.json 里，约 1-3 秒出现）。 */
 export function startLogin(stateDir: string): { pid: number | undefined; fifo: string } {
 	const p = loginPaths(stateDir);
-	fs.mkdirSync(stateDir, { recursive: true });
+	ensureStateDir(stateDir);
 	if (!fs.existsSync(p.fifo)) {
 		spawnSync("mkfifo", [p.fifo]);
 	}

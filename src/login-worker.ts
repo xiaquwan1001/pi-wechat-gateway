@@ -2,13 +2,14 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { writeStateJson } from "./state-file.ts";
+
 const stateDir = process.env.PI_WECHAT_STATE?.trim() || path.join(process.env.HOME ?? "", ".pi", "wechat");
 const jsonFile = path.join(stateDir, "login.json");
 const credFile = path.join(stateDir, "credentials.json");
 
 const write = (value: Record<string, unknown>): void => {
-	fs.mkdirSync(stateDir, { recursive: true });
-	fs.writeFileSync(jsonFile, `${JSON.stringify({ at: new Date().toISOString(), ...value }, null, 2)}\n`);
+	writeStateJson(jsonFile, { at: new Date().toISOString(), ...value });
 };
 
 const say = (msg: string): void => {
@@ -32,7 +33,7 @@ async function main(): Promise<void> {
 		say(`login failed: ${result.message}`);
 		return;
 	}
-	fs.writeFileSync(credFile, `${JSON.stringify({ token: result.botToken, userId: result.userId, baseUrl: result.baseUrl, accountId: result.accountId, savedAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 });
+	writeStateJson(credFile, { token: result.botToken, userId: result.userId, baseUrl: result.baseUrl, accountId: result.accountId, savedAt: new Date().toISOString() });
 	// 新账号 = 新游标：旧 buf/context 一律作废，避免把旧账号的消息带进来。
 	// `credentials.cleared` 是「凭据被主动清除」的墓碑（阻止退回旧插件凭据），重配成功即失效。
 	for (const f of ["sync.json", "context-tokens.json", "pending-reply.json", "credentials.cleared"]) {
@@ -42,7 +43,7 @@ async function main(): Promise<void> {
 			/* ignore */
 		}
 	}
-	fs.writeFileSync(path.join(stateDir, "fresh-login.json"), `${JSON.stringify({ at: new Date().toISOString(), accountId: result.accountId }, null, 2)}\n`);
+	writeStateJson(path.join(stateDir, "fresh-login.json"), { at: new Date().toISOString(), accountId: result.accountId });
 	write({ stage: "connected", accountId: result.accountId, userId: result.userId, message: result.message ?? "" });
 	say(`connected accountId=${result.accountId}`);
 }

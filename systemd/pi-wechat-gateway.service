@@ -3,7 +3,9 @@ Description=pi 微信网关：唯一持有 iLink 长轮询，多会话共用一�
 Documentation=file://%h/pi-plugins/pi-wechat-gateway/README.md
 After=network-online.target
 # 单通道：同一账号绝不连起两份（凭据/游标会互相踩）
-StartLimitBurst=3
+# 本单元是单通道网关，停 = 全仓收不到微信（没有第二个出口），所以启动限流不能太紧：
+# 旧的 3 次/300s 在忙时连续崩 4 次就把单元钉在 failed，只能人工 reset-failed；放到 10 次能自己回来。
+StartLimitBurst=10
 StartLimitIntervalSec=300
 
 [Service]
@@ -18,7 +20,9 @@ Environment=NODE_ENV=production
 Environment=http_proxy=http://127.0.0.1:7890
 Environment=https_proxy=http://127.0.0.1:7890
 Environment=no_proxy=localhost,127.0.0.1,::1,weixin.qq.com,qq.com,ustc.edu.cn,edu.cn
-Restart=on-failure
+# 单通道：停 = 全仓收不到消息。所以不是 on-failure 而是 always；进程内的未捕获异常/未处理
+# rejection 已在 src/main.ts 里记一行 journal 后 exit(1)（不吞不忽略），这里负责把它拉回来。
+Restart=always
 RestartSec=10
 StandardOutput=journal
 StandardError=journal
