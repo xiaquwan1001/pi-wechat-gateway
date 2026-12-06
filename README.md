@@ -1,5 +1,8 @@
 # pi-wechat-gateway
 
+> **本仓已归档（2026-12-06）**：源码与 git 历史已并入 monorepo `xiaquwan1001/pi-plugins`（路径 `pi-wechat-gateway/`），本仓只读保留。npm 包仍独立发布：`pi-wechat-gateway`。
+
+
 **一条微信通道，多个 Pi 会话**，一个**独立 CLI 包**（没有 pi 扩展面：装它不需要 Pi，也不需要 pi-mailbox）。
 出站：任何程序往 `outbox/` 落一个 JSON，网关是唯一发送者；入站：网关按引用/前缀路由到某个 slug，再交给
 **投递适配器**——默认写 `pi-mailbox` 信箱（装了 pi-mailbox 的会话直接进上下文），也可以切成纯文件队列
