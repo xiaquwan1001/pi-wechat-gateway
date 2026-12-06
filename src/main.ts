@@ -21,17 +21,16 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { gwPaths, loadConfig } from "./config.ts";
-import { ensureDirs, listOutbox, writeOutbox } from "./queue.ts";
-import { listPresence } from "./mailbox.ts";
+import { ensureDirs, writeOutbox } from "./queue.ts";
 import { readLogin, sendVerifyCode, startLogin } from "./login.ts";
 import { drainOutbox, realDeps, runGateway, type GatewayDeps } from "./gateway.ts";
 import { priorityOf } from "./router.ts";
 import { renderQr } from "./qr.ts";
+import { buildStatus } from "./status.ts";
 import { reportVendorProbe } from "./vendor-probe.ts";
 import {
 	UNIT,
 	clearCredentials,
-	heartbeatFresh,
 	readClearedMarker,
 	removeClearedMarker,
 	systemctl,
@@ -290,46 +289,7 @@ async function main(): Promise<number> {
 	const p = gwPaths(cfg.stateDir);
 
 	if (cmd === "status") {
-		const installed = unitInstalled();
-		const hb = heartbeatFresh(p.heartbeat);
-		const out = {
-			service: { unit: UNIT, installed, active: installed && unitActive() },
-			heartbeat: readJson(p.heartbeat),
-			heartbeatFresh: hb.fresh,
-			heartbeatAgeSec: hb.ageMs === null ? null : Math.round(hb.ageMs / 1000),
-			credentials: {
-				file: cfg.credentialsFile,
-				user: cfg.userId,
-				baseUrl: cfg.baseUrl,
-				cleared: readClearedMarker(cfg.stateDir),
-				ok: Boolean(cfg.token),
-			},
-			login: readLogin(cfg.stateDir),
-			outbox: listOutbox(p.outbox).length,
-			// 收不到消息时先看这里：路由命中了但目标会话不在名册（pi-mailbox presence）就会停在这
-			// 每条带 slug 与等了多久：压在 pending 里一夜的消息会被当「积压」补投
-			pending: (() => {
-				try {
-					return fs
-						.readdirSync(p.pending)
-						.filter((f) => f.endsWith(".json"))
-						.map((f) => {
-							try {
-								const item = JSON.parse(fs.readFileSync(path.join(p.pending, f), "utf8")) as { slug?: string; at?: string; sentAt?: string };
-								const at = Date.parse(String(item.sentAt ?? item.at ?? "")) || 0;
-								return { slug: item.slug ?? f.replace(/\.json$/, ""), ageSec: at ? Math.round((Date.now() - at) / 1000) : null };
-							} catch {
-								return { file: f };
-							}
-						});
-				} catch {
-					return [];
-				}
-			})(),
-			online: listPresence(cfg.presenceDir).map((x) => ({ pid: x.pid, cwd: x.cwd })),
-			quiet: `${String(Math.floor(cfg.quietFrom / 60)).padStart(2, "0")}:${String(cfg.quietFrom % 60).padStart(2, "0")}–${String(Math.floor(cfg.quietTo / 60)).padStart(2, "0")}:${String(cfg.quietTo % 60).padStart(2, "0")}`,
-		};
-		console.log(JSON.stringify(out, null, 2));
+		console.log(JSON.stringify(buildStatus(cfg), null, 2));
 		return 0;
 	}
 

@@ -2,6 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { deliveryModeOf, type DeliveryMode } from "./deliver.ts";
+
 export type GatewayConfig = {
 	baseUrl: string;
 	token: string;
@@ -10,6 +12,8 @@ export type GatewayConfig = {
 	stateDir: string;
 	credentialsFile: string;
 	credentialCleared: boolean;
+	/** 入站落点：mailbox = pi-mailbox 信箱（默认，线上在用）；queue = 只写 stateDir/inbox-queue（不依赖 pi-mailbox）。 */
+	delivery: DeliveryMode;
 	mailboxDir: string;
 	presenceDir: string;
 	quietFrom: number; // 分钟数（0-1439）
@@ -104,6 +108,7 @@ export function loadConfig(): GatewayConfig {
 		stateDir,
 		credentialsFile,
 		credentialCleared: cleared,
+		delivery: deliveryModeOf(process.env.PI_WECHAT_DELIVER),
 		mailboxDir,
 		presenceDir: path.join(mailboxDir, "presence"),
 		quietFrom: parseClock(envStr("PI_WECHAT_QUIET_FROM", "23:40"), 23 * 60 + 40),
@@ -124,6 +129,8 @@ export function gwPaths(stateDir: string) {
 		sent: path.join(stateDir, "sent"),
 		failed: path.join(stateDir, "failed"),
 		pending: path.join(stateDir, "pending"),
+		inboxQueue: path.join(stateDir, "inbox-queue"),
+		inboxQueueRead: path.join(stateDir, "inbox-queue-read"),
 		sync: path.join(stateDir, "sync.json"),
 		context: path.join(stateDir, "context-tokens.json"),
 		heartbeat: path.join(stateDir, "heartbeat.json"),

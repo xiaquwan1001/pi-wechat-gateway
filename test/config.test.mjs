@@ -9,6 +9,7 @@ import { loadConfig, mailboxRoot, parseClock } from "../src/config.ts";
 
 const ENV_KEYS = [
 	"PI_WECHAT_STATE",
+	"PI_WECHAT_DELIVER",
 	"PI_WECHAT_CREDENTIALS",
 	"PI_WECHAT_BASE_URL",
 	"PI_WECHAT_MAILBOX",
@@ -79,6 +80,19 @@ test("信箱根走契约 D1：PI_MAILBOX_DIR 优先，PI_WECHAT_MAILBOX 降级�
 		assert.equal(viaMain.presenceDir, join(root, "mbx", "presence"), "presenceDir 跟着 mailboxDir 走");
 		const viaAlias = withEnv({ PI_WECHAT_STATE: root, PI_WECHAT_MAILBOX: join(root, "mbx-wx") }, () => loadConfig());
 		assert.equal(viaAlias.mailboxDir, join(root, "mbx-wx"));
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("投递模式：默认 mailbox（线上 systemd 在跑的就是它）；只认 queue，拼错不许静默改行为", () => {
+	const root = mkdtempSync(join(tmpdir(), "pi-wx-cfg-"));
+	try {
+		assert.equal(withEnv({ PI_WECHAT_STATE: root }, () => loadConfig()).delivery, "mailbox");
+		assert.equal(withEnv({ PI_WECHAT_STATE: root, PI_WECHAT_DELIVER: "queue" }, () => loadConfig()).delivery, "queue");
+		assert.equal(withEnv({ PI_WECHAT_STATE: root, PI_WECHAT_DELIVER: " Queue " }, () => loadConfig()).delivery, "queue");
+		assert.equal(withEnv({ PI_WECHAT_STATE: root, PI_WECHAT_DELIVER: "quueue" }, () => loadConfig()).delivery, "mailbox");
+		assert.equal(withEnv({ PI_WECHAT_STATE: root, PI_WECHAT_DELIVER: "" }, () => loadConfig()).delivery, "mailbox");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

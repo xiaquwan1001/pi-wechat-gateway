@@ -1,7 +1,7 @@
 /**
  * 网关主循环：**唯一**持有 iLink 长轮询的进程。
  *
- *   微信 → 路由（引用/前缀/最近提问/hub）→ 会话信箱（pi-mailbox inbox）
+ *   微信 → 路由（引用/前缀/最近提问/hub）→ 投递适配器（mailbox | queue，见 src/deliver.ts）
  *   会话 → outbox 文件 → 网关发送（节流、免打扰、失败重试）
  *
  * 协议原语来自腾讯官方 `@tencent-weixin/openclaw-weixin`（MIT）的纯协议模块；
@@ -12,10 +12,10 @@ import path from "node:path";
 
 import type { GatewayConfig } from "./config.ts";
 import { gwPaths } from "./config.ts";
+import { drainDelivered, deliverInbound } from "./deliver.ts";
 import { ensureDirs, listOutbox, claim, finish, readItem, type OutboxItem } from "./queue.ts";
 import { cursorBelongsToBot, importContextTokens, importCursor, type LegacyCursor, type LegacyTokens } from "./migrate.ts";
-import { deliverInbox, drainPending, findPidForSlug, writePending } from "./mailbox.ts";
-import { formatInbound, formatOutbound, mergeDigest, priorityOf, routeInbound, shouldSend, trustedSentAt, type Priority } from "./router.ts";
+import { formatOutbound, mergeDigest, priorityOf, routeInbound, shouldSend, trustedSentAt, type Priority } from "./router.ts";
 
 const MAX_ATTEMPTS = 3;
 
@@ -190,26 +190,17 @@ export function handleInbound(cfg: GatewayConfig, msg: WeixinMsg, state: Gateway
 	// 发送时刻优先用消息自带的 create_time_ms（网关停机后补回的历史消息靠它认年龄），不可信才用收到时刻
 	const sentAtMs = sentAtOf(msg, now);
 	const sentAt = new Date(sentAtMs ?? now.getTime());
-	const body = formatInbound(route.body, { now, sentAt, staleAfterMs: cfg.staleAfterMs });
-	const p = gwPaths(cfg.stateDir);
-	const pid = findPidForSlug(cfg.presenceDir, route.slug);
-	let file: string;
-	if (pid) {
-		file = deliverInbox(cfg.mailboxDir, pid, body, `wechat:${route.slug}`, { now, ttlMs: cfg.inboxTtlMs });
-	} else {
-		// 存原始正文 + 发送时刻：投递时按当时年龄重算前缀（不会把压了一晚的消息当刚发的）
-		file = writePending(p.pending, { slug: route.slug, text: route.body, at: now.toISOString(), sentAt: sentAt.toISOString() });
-	}
+	const delivered = deliverInbound(cfg, { slug: route.slug, text: route.body, now, sentAt });
 	// 定向回复（引用/前缀）消费掉「最近提问」；落到 hub 则保持
 	if (route.reason === "quote" || route.reason === "prefix") state.pending = undefined;
 	deps.log("inbound", {
 		slug: route.slug,
 		reason: route.reason,
-		pill: pid ?? "pending",
+		via: delivered.via,
 		chars: route.body.length,
 		ageMs: Math.max(0, now.getTime() - sentAt.getTime()),
 	});
-	return { slug: route.slug, file };
+	return { slug: route.slug, file: delivered.file };
 }
 
 // ---------------------------------------------------------------- 出站
@@ -387,16 +378,13 @@ export async function runGateway(cfg: GatewayConfig, deps: GatewayDeps, signal?:
 
 		const sent = await drainOutbox(cfg, state, deps);
 		saveState(p, state);
-		const delivered = drainPending(p.pending, cfg.presenceDir, cfg.mailboxDir, {
-			now: deps.now(),
-			staleAfterMs: cfg.staleAfterMs,
-			inboxTtlMs: cfg.inboxTtlMs,
-		});
+		const delivered = drainDelivered(cfg, deps.now());
 		saveJson(p.heartbeat, {
 			at: new Date().toISOString(),
 			pid: process.pid,
 			pollOkAt: lastPollOk ? new Date(lastPollOk).toISOString() : null,
 			sent,
+			delivery: cfg.delivery,
 			pendingDelivered: delivered,
 			pendingOutbox: listOutbox(p.outbox).length,
 			pendingReply: state.pending ?? null,
