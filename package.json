@@ -1,8 +1,10 @@
 {
   "name": "pi-wechat-gateway",
-  "version": "0.4.0",
-  "description": "Standalone WeChat (iLink) CLI gateway: one WeChat channel for many Pi sessions — fans notifications in, routes replies back by quote/prefix, and exposes send/pull/status as an MCP stdio server. pi-mailbox is optional.",
+  "version": "0.14.4",
+  "description": "Pi-facing thin wrapper for wechat-gateway-cli: installs the gateway CLI and the Pi skill via `pi install npm:pi-wechat-gateway`. All implementation lives in wechat-gateway-cli.",
   "keywords": [
+    "pi-package",
+    "pi-extension",
     "pi",
     "wechat",
     "ilink",
@@ -19,30 +21,33 @@
     "node": ">=22.19.0"
   },
   "bin": {
-    "pi-wechat-gateway": "bin/pi-wechat-gateway.mjs"
+    "pi-wechat-gateway": "bin/pi-wechat-gateway.mjs",
+    "wechat-gateway": "bin/wechat-gateway.mjs",
+    "wechat-send": "bin/wechat-send.mjs",
+    "notify-wechat": "bin/notify-wechat.mjs"
+  },
+  "pi": {
+    "skills": [
+      "./skills"
+    ]
   },
   "files": [
     "bin",
-    "src",
-    "systemd",
-    "docs",
+    "skills",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
     "test": "node --test 'test/*.test.mjs'",
-    "check": "node --check bin/pi-wechat-gateway.mjs && node --input-type=module -e \"await import('./src/router.ts'); await import('./src/queue.ts'); console.log('check ok')\"",
-    "validate": "npm run test && npm run check && npm run smoke",
-    "smoke": "node --input-type=module -e \"const p = await import('./src/vendor-probe.ts'); if (typeof p.probeVendor !== 'function') throw new Error('vendor-probe: 未导出 probeVendor'); await import('./src/gateway.ts'); await import('./src/mcp.ts'); await import('./src/status.ts'); await import('./src/main.ts'); console.log('import smoke ok')\""
+    "validate": "npm test"
   },
   "dependencies": {
-    "@tencent-weixin/openclaw-weixin": "2.4.10",
-    "qrcode-terminal": "0.12.0"
+    "wechat-gateway-cli": "^0.14.4"
   },
   "repository": {
     "type": "git",
-    "url": "git+ssh://git@github.com/xiaquwan1001/pi-wechat-gateway.git"
+    "url": "git+https://github.com/xiaquwan1001/pi-wechat-gateway.git"
   },
   "homepage": "https://github.com/xiaquwan1001/pi-wechat-gateway#readme",
   "bugs": {
