@@ -20,6 +20,8 @@ description: 用微信当 pi 的移动通道（一条通道多会话）：发消
 
 1. 装服务本体：`pi install npm:pi-wechat-gateway`（Pi 用户）或 `npm i -g wechat-gateway-cli`（任意环境，Node ≥ 22.19）→ `wechat-gateway install`（写 systemd user
    单元）→ `wechat-gateway login`（首次扫码）→ `loginctl enable-linger $USER`（不启用则退出登录即停）。
+   若 `wechat-gateway` 不在 PATH（`pi install` 的 bin 在 `~/.pi/agent/npm/node_modules/.bin/`），先跑
+   `~/.pi/agent/npm/node_modules/.bin/wechat-gateway install`（会建 `~/.local/bin/wechat-gateway` 软链）。
    没有可用的 systemd user 会话时 `install` 直接拒绝（退出码 4），改用 `wechat-gateway run` 前台跑。
 2. 接进 MCP：把 `"wechat": { "command": "wechat-gateway", "args": ["mcp"] }` 写进宿主的
    `~/.pi/agent/mcp.json` 的 `mcpServers`。**这个文件不由本包提供、也不自动生成**，要自己写；完整片段在

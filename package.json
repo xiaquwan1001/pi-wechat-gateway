@@ -1,6 +1,6 @@
 {
   "name": "pi-wechat-gateway",
-  "version": "0.14.4",
+  "version": "0.14.5",
   "description": "Pi-facing thin wrapper for wechat-gateway-cli: installs the gateway CLI and the Pi skill via `pi install npm:pi-wechat-gateway`. All implementation lives in wechat-gateway-cli.",
   "keywords": [
     "pi-package",
@@ -43,7 +43,7 @@
     "validate": "npm test"
   },
   "dependencies": {
-    "wechat-gateway-cli": "^0.14.4"
+    "wechat-gateway-cli": "^0.14.5"
   },
   "repository": {
     "type": "git",

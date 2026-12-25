@@ -18,6 +18,7 @@ npm i -g wechat-gateway-cli
 装完后按实现包流程启动服务（命令名仍是 `wechat-gateway`，旧别名 `pi-wechat-gateway` 也保留）：
 
 ```bash
+# `pi install` 不把 bin 目录加入 PATH：找不到命令时先用 ~/.pi/agent/npm/node_modules/.bin/wechat-gateway install
 wechat-gateway install      # 写 systemd user 单元 + ~/.local/bin 符号链接并 enable
 wechat-gateway login        # 首次扫码配对
 wechat-gateway status       # heartbeatFresh=true 才算活着
